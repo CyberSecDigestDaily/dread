@@ -4,6 +4,8 @@ Live site: https://dreadlist.co.uk/
 
 A horror recommender for the UK. About 1,300 horror films, each with where it streams on your services tonight (with deep links), what's new this fortnight, what's leaving, the cheapest rental, IMDb and Rotten Tomatoes scores, its original language and a gore level. Every Want, Pass and 1–10 score retrains the ranking in the browser. One search box finds titles, directors and subgenres (with suggestions); filter buttons narrow by service, gore, length and language; every film opens to a details sheet. Anything missing can be added from TMDB, and joins everyone's pool the next morning. Any film can be shared as a picture (for Instagram, Messages and the rest) or a link (`/#film=<id>`).
 
+**Browse** (`docs/browse.js`, `/api/browse`) pages through every horror film, or every film, that TMDB knows, with year, genre, language and sort filters and an optional "On my services" filter; a film joins your list only once you want, pass or rate it, and non-horror films never enter For you or the taste model. Settings → Streaming services → "I don't need streaming info" hides availability and prices everywhere.
+
 It works as a Home Screen app on iPhone and Android (web app manifest, tab bar along the bottom on phones). First-time visitors get a welcome page and a three-step getting-started guide (services, a few quick ratings, how it works); `/about` explains the rest.
 
 Anyone can use it straight away: their list is kept in their browser. With an account (a passkey: no email, no password) the list follows them to every device, they can make **shared lists** that rank films for everyone on them, and they can switch on a **public page** at `dreadlist.co.uk/u/<name>`.

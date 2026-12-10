@@ -49,6 +49,14 @@ createServer((req, res) => {
   }
   const auth = req.headers.authorization || "";
   if (auth !== "Bearer eyJtest" && url.searchParams.get("api_key") !== "v3test") return send(401, {status_message: "Invalid API key"});
+  if (url.pathname === "/3/watch/providers/movie") return send(200, {results: [{provider_id: 8, provider_name: "Netflix"}, {provider_id: 99, provider_name: "Shudder"}]});
+  if (url.pathname === "/3/discover/movie") {
+    const want = (url.searchParams.get("with_genres") || "").split(",").filter(Boolean).map(Number), p = url.searchParams.get("with_watch_providers");
+    const results = Object.values(FILMS).filter(f => want.every(g => f.genres.some(x => x.id === g)) && (!p || (p.split("|").includes("8") && f.id === 777)))
+      .map(f => ({id: f.id, title: f.title, original_title: f.original_title, release_date: f.release_date, original_language: f.original_language,
+        overview: f.overview, poster_path: f.poster_path, genre_ids: f.genres.map(g => g.id), vote_average: 6.4, vote_count: 50}));
+    return send(200, {page: 1, total_pages: 1, total_results: results.length, results});
+  }
   if (url.pathname === "/3/search/movie") {
     const q = (url.searchParams.get("query") || "").toLowerCase();
     const results = Object.values(FILMS).filter(f => f.title.toLowerCase().includes(q) || f.original_title.toLowerCase().includes(q))

@@ -48,6 +48,7 @@ export function cleanSnap(f) {
     dir: list(f.dir, 6, s => s.length <= 100), co: list(f.co, 12, s => /^[A-Z]{2}$/.test(s)),
     g: typeof f.g === "string" && /^[LMHXU]$/.test(f.g) ? f.g : undefined, ge: flag(f.ge), fl: list(f.fl, 10, TAG),
     rn: int(f.rn, 1, 1000), im: num(f.im, 0, 10), rt: int(f.rt, 0, 100),
+    nh: flag(f.nh),
     imdb: typeof f.imdb === "string" && /^tt\d{5,10}$/.test(f.imdb) ? f.imdb : undefined,
     jw: typeof f.jw === "string" && f.jw.length <= 200 && /^\/[a-z]{2}\/[a-z0-9-]+(\/[a-z0-9-]+)*$/.test(f.jw) ? f.jw : undefined,
     d: str(f.d, 1200), lg: typeof f.lg === "string" && /^[a-z]{2,3}$/.test(f.lg) ? f.lg : undefined, ot: str(f.ot, 200),
@@ -89,7 +90,7 @@ export function cleanCfg(c) {
   for (const k of SVC_KEYS) if (c.svc && (c.svc[k] === 1 || c.svc[k] === true)) svc[k] = 1;
   for (const k of FLAG_KEYS) if (c.hide && (c.hide[k] === 1 || c.hide[k] === true)) hide[k] = 1;
   return {svc, free: c.free === 0 ? 0 : 1, hide, theme: ["auto", "dark", "light"].includes(c.theme) ? c.theme : "auto",
-    share: c.share === 1 ? 1 : 0, en: c.en === 1 ? 1 : 0, t: isoOk(c.t) ? c.t : new Date().toISOString()};
+    share: c.share === 1 ? 1 : 0, en: c.en === 1 ? 1 : 0, any: c.any === 1 ? 1 : 0, t: isoOk(c.t) ? c.t : new Date().toISOString()};
 }
 
 export const listName = n => {

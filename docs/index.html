@@ -24,6 +24,7 @@
 <script src="/account.js" defer></script>
 <script src="/together.js" defer></script>
 <script src="/find.js" defer></script>
+<script src="/browse.js" defer></script>
 <script src="/extras.js" defer></script>
 </head>
 <body>
@@ -34,6 +35,7 @@
     <a class="brand" href="/#for" aria-label="Dread List, for you"><i class="rec" aria-hidden="true"></i><span>Dread List</span></a>
     <nav class="tabs" aria-label="Views">
       <a href="/#for" data-view="for"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></svg><span>For you</span></a>
+      <a href="/#browse" data-view="browse"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg><span>Browse</span></a>
       <a href="/#want" data-view="want"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 3.5h11v17L12 16.5l-5.5 4Z"/></svg><span>Watchlist</span> <span class="n" id="nWant"></span></a>
       <a href="/#rated" data-view="rated"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V14M9 20V9M14 20v-8M19 20V4"/></svg><span>Rated</span> <span class="n" id="nRated"></span></a>
       <a href="/#together" data-view="together"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8.5" cy="8.5" r="3"/><circle cx="16.5" cy="9.5" r="2.5"/><path d="M2.5 19.5c.6-3.3 3-5 6-5s5.4 1.7 6 5M14.5 14.6c.6-.2 1.3-.3 2-.3 2.6 0 4.5 1.5 5 4.2"/></svg><span>Together</span></a>
@@ -62,6 +64,12 @@
     <div id="forHead"></div>
     <div class="list" id="listFor"></div>
     <button type="button" class="more" id="moreFor" hidden>Show 40 more</button>
+    <p class="allfilms"><a class="btn ghost" href="/#browse">Browse all horror</a></p>
+  </section>
+
+  <section id="view-browse" class="view" hidden aria-label="Browse">
+    <div class="bar" id="barBrowse"></div>
+    <div id="browse"></div>
   </section>
 
   <section id="view-want" class="view" hidden aria-label="Watchlist">
@@ -133,6 +141,9 @@
         <section class="set-pane" data-pane="services" hidden aria-labelledby="sp-services">
           <h3 id="sp-services">Streaming services</h3>
           <p class="hint">Films on these count as <b>watch tonight</b>. NOW Entertainment &amp; HBO Max and Sky come with HBO Max Basic with Ads, which leaves out the newest films straight after their cinema run: switch on HBO Max Standard only if you pay for Standard with Ads or above, or HBO Max’s £1 upgrade. Newer Sky Cinema films need NOW Cinema.</p>
+          <div class="group">
+            <label class="sw"><span>I don’t need streaming info<small>Hides services, prices and where to watch, for IPTV, discs or your own library. Every film counts.</small></span><input type="checkbox" class="tog" id="cfgAny"></label>
+          </div>
           <div class="group" id="svcChecks"></div>
           <div class="group">
             <label class="sw"><span>Count free TV as watch tonight<small>BBC iPlayer, Channel 4, ITVX, My5, Tubi, Plex, Pluto TV, Amazon MX Player and YouTube</small></span><input type="checkbox" class="tog" id="cfgFree"></label>

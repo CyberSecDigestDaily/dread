@@ -23,7 +23,7 @@ const SVC = {
 };
 const OWNABLE = ["nf", "pv", "dp", "hbo", "hbos", "nowe", "cr", "nowc", "sh", "pp", "mubi", "atv", "bfi"];
 const FREE_ORDER = ["bbc", "c4", "itvx", "my5", "tubi", "mx", "plex", "pluto", "ytf", "rakuten"];
-const DEFAULT_CFG = {svc: {nf: 1, pv: 1, dp: 1, hbo: 1, nowe: 1, cr: 1}, free: 1, hide: {}, theme: "auto", share: 0, en: 0, t: ""};
+const DEFAULT_CFG = {svc: {nf: 1, pv: 1, dp: 1, hbo: 1, nowe: 1, cr: 1}, free: 1, hide: {}, theme: "auto", share: 0, en: 0, any: 0, t: ""};
 const TAGS = {"found-footage": "Found footage", liminal: "Liminal", claustrophobic: "Claustrophobic", isolation: "Isolation",
   creature: "Creatures", "body-horror": "Body horror", paranoia: "Paranoia", outbreak: "Outbreaks", ghost: "Ghosts",
   possession: "Possession", occult: "Occult", folk: "Folk horror", cult: "Cults", religious: "Religious", witch: "Witches",
@@ -159,7 +159,7 @@ function normState(s) {
     const c = defaultCfg();
     out.cfg = {svc: Object.assign({}, s.cfg.svc || c.svc), free: s.cfg.free === 0 ? 0 : 1, hide: Object.assign({}, s.cfg.hide || {}),
       theme: ["auto", "dark", "light"].includes(s.cfg.theme) ? s.cfg.theme : "auto", share: s.cfg.share === 1 ? 1 : 0,
-      en: s.cfg.en === 1 ? 1 : 0, t: String(s.cfg.t || "")};
+      en: s.cfg.en === 1 ? 1 : 0, any: s.cfg.any === 1 ? 1 : 0, t: String(s.cfg.t || "")};
     if (out.cfg.svc.hbos) out.cfg.svc.hbo = 1;
   }
   return out;
@@ -175,7 +175,7 @@ const isDone = e => !!(e.s || e.seen);
 /* A compact copy of a film travels with your rating, so it keeps teaching the model (and stays in Rated, synopsis
    and all) even after the film drops out of the daily pool. Films added from TMDB also carry their TMDB id, poster
    and the services TMDB lists, so they work before the nightly rebuild takes them in. */
-const SNAP_KEYS = ["t", "y", "jid", "px", "tg", "ta", "dir", "co", "g", "ge", "fl", "rn", "im", "rt", "imdb", "jw", "d", "lg", "ot", "tm", "tp"];
+const SNAP_KEYS = ["t", "y", "jid", "px", "tg", "ta", "dir", "co", "g", "ge", "fl", "rn", "im", "rt", "imdb", "jw", "d", "lg", "ot", "tm", "tp", "nh"];
 const snapVal = v => v !== undefined && v !== null && !(Array.isArray(v) && !v.length);
 function snap(f) {
   const s = {};
@@ -198,6 +198,7 @@ function setEntry(id, entry, label) {
   if (undo.length > 30) undo.shift();
   if (entry.s || entry.w || entry.x) entry.f = (state.films[id] && state.films[id].f) || snap(BY.get(id));
   state.films[id] = Object.assign({t: nowISO()}, entry);
+  if ((entry.s || entry.w || entry.x || entry.seen) && typeof keepBrowsed === "function") keepBrowsed(id);
   saveLocal();
   queuePush([id]);
   refresh();
@@ -346,7 +347,7 @@ function learnFrom(items) {
   return {aff, cnt, signals};
 }
 function learn() {
-  M = learnFrom(FILMS.map(f => [FEAT.get(f.id), sig(eff(f.id))]));
+  M = learnFrom(FILMS.filter(f => !f.nh).map(f => [FEAT.get(f.id), sig(eff(f.id))]));
 }
 function quality(f) {
   let q = 0;
@@ -426,7 +427,7 @@ function servicesPhrase() {
 }
 
 /* ---------- Filtering and ranking ---------- */
-const isCandidate = f => { const e = eff(f.id); return !e.s && !e.seen && !e.x && !f.gone; };
+const isCandidate = f => { const e = eff(f.id); return !e.s && !e.seen && !e.x && !f.gone && !f.nh; };
 const hiddenByFlags = f => (f.fl || []).some(x => cfg.hide[x]);
 function hasFeature(f, key) { return FEAT.get(f.id).some(([k]) => k === key); }
 /* Search matches the start of words in the title, original title, directors, tags, year and language, so "rec"
@@ -503,7 +504,7 @@ function diversify(list) {
    matches the filters are hiding. */
 function forYouList() {
   const look = lookup(), loose = look && ui.loose;
-  const base = FILMS.filter(f => (look || isCandidate(f)) && passes(f, loose ? {loose: true} : {skipSvc: true}));
+  const base = FILMS.filter(f => (look ? !f.nh || eff(f.id) !== EMPTY : isCandidate(f)) && passes(f, loose ? {loose: true} : {skipSvc: true}));
   const pool = loose ? base : base.filter(onAnySvc);
   const cmp = SORTS[ui.sort] || SORTS.match;
   let list = pool.slice();
@@ -530,7 +531,7 @@ function forYouList() {
       }
     }
   }
-  const hidden = look && !loose ? FILMS.filter(f => passes(f, {loose: true})).length - list.length : 0;
+  const hidden = look && !loose ? FILMS.filter(f => (!f.nh || eff(f.id) !== EMPTY) && passes(f, {loose: true})).length - list.length : 0;
   return {list, base, hidden};
 }
 
@@ -553,6 +554,7 @@ const offerA = (f, o, cls, label) => `<a class="watch ${cls}" href="${esc(o[1] |
 /* The main watch button: your services first, then free, rent, other subscriptions. With a service filter on, the
    filtered service wins. */
 function watchHTML(f, a) {
+  if (cfg.any) return "";
   if (f.gone) return `<a class="watch other" href="${esc(jwLink(f))}" target="_blank" rel="noopener noreferrer">Check JustWatch</a>`;
   if (ui.svc.size) {
     const keys = [...ui.svc].flatMap(t => t.split("|"));
@@ -596,7 +598,8 @@ function badgesHTML(f, a) {
   if (e.x) b.push(`<span class="badge">Passed</span>`);
   if (f.p && !isDone(e)) b.push(`<span class="badge pick">Start here</span>`);
   if (ui.wild.has(f.id)) b.push(`<span class="badge wild" title="Picked to test something the model hasn't learned yet">Wildcard</span>`);
-  if (f.added) b.push(`<span class="badge" title="Added from TMDB. Full UK availability arrives with tomorrow morning's refresh.">Added</span>`);
+  if (f.added && !f.browse && !f.nh) b.push(`<span class="badge" title="Added from TMDB. Full UK availability arrives with tomorrow morning's refresh.">Added</span>`);
+  if (cfg.any) return b.join("");
   if (isNewForYou(f)) b.push(`<span class="badge new">New on ${esc(ownName(f.nw[1]))}</span>`);
   if (a.leave && daysUntil(a.leave) <= SOON_DAYS) b.push(`<span class="badge leave">Leaves ${esc(shortDate(a.leave))}</span>`);
   if (f.cin && !a.tonight) b.push(`<span class="badge">In cinemas</span>`);
@@ -625,6 +628,7 @@ function actsHTML(f) {
 function leftHTML(f) {
   const e = eff(f.id);
   if (e.s) return `<div class="m sc ${scoreClass(e.s)}" title="Your rating: ${e.s}/10, ${esc(SCORE_WORD[e.s])}"><b>${e.s}</b><small>/10</small></div>`;
+  if (f.nh && !e.seen) return `<div class="m" title="Not horror, so no match score"><b class="cool">--</b></div>`;
   if (e.seen) return `<div class="m" title="Seen, not rated yet"><b class="cool">--</b></div>`;
   return `<div class="m" title="Predicted match: how well it fits your taste"><b class="${matchClass(f._m)}">${f._m}</b><small>%</small></div>`;
 }
@@ -700,6 +704,7 @@ function filmSheetHTML(f) {
   const why = r ? r.pos.map(x => `<span class="p">${esc(x)}</span>`).join("") + r.neg.map(x => `<span class="n">${esc(x)}</span>`).join("") + r.flags.map(x => `<span class="f">${esc(x)}</span>`).join("") : "";
   const score = e.s ? `<span class="fs-score ${scoreClass(e.s)}"><b>${e.s}</b>/10 <small>${esc(SCORE_WORD[e.s])}</small></span>`
     : e.seen ? `<span class="fs-score"><b class="cool">--</b> <small>Seen, not rated</small></span>`
+    : f.nh ? ""
     : `<span class="fs-score"><b class="${matchClass(f._m)}">${f._m}%</b> <small>match for you</small></span>`;
   return `<div class="fs-head">
       ${posterHTML(f, "fs-pst", 110, 165)}
@@ -714,8 +719,8 @@ function filmSheetHTML(f) {
       ${typeof shareBtnHTML === "function" ? shareBtnHTML(f) : ""}</div>
     ${f.w ? `<p class="fs-pitch">${esc(f.w)}</p>` : ""}
     ${f.d ? `<h4>Synopsis</h4><p>${esc(f.d)}</p>` : !f.w ? `<h4>Synopsis</h4><p class="hint">No synopsis saved for this one.</p>` : ""}
-    <h4>Where to watch in the UK</h4><ul class="offers">${offers.join("")}</ul>${newestNoteHTML(f, a)}
-    ${done ? "" : `<h4>Why ${f._m}%</h4>${why ? `<p class="why">${why}</p>` : ""}
+    ${cfg.any ? "" : `<h4>Where to watch in the UK</h4><ul class="offers">${offers.join("")}</ul>${newestNoteHTML(f, a)}`}
+    ${done || f.nh ? "" : `<h4>Why ${f._m}%</h4>${why ? `<p class="why">${why}</p>` : ""}
       <div class="calc"><span>Taste fit</span><b>${pct(f._fit)}</b><span>Similar films you rated</span><b>${pct(f._nb)}</b><span>Critics</span><b>${pct(f._q)}</b><span>Score</span><b>${pct(f._T)}</b></div>`}
     <h4>Tags</h4><div class="tagrow">${tags || '<span class="hint">None yet</span>'}</div>
     ${sims ? `<h4>Similar films</h4><div class="simrow">${sims}</div>` : ""}
@@ -762,16 +767,17 @@ function dlgClosed() {
 function renderTonight() {
   const box = $("tonight"), phrase = servicesPhrase();
   const lab = (sub, roll) => `<div class="lab"><h2><i class="rec" aria-hidden="true"></i>Watch tonight</h2>${roll ? `<button type="button" class="act quiet roll" data-act="roll" title="Another pick (r)">Another</button>` : ""}<p class="sub">${sub}</p></div>`;
-  if (!phrase) {
+  if (!phrase && !cfg.any) {
     box.innerHTML = lab(`Tell the Dread List which services you pay for, and this picks the best unseen film you can watch right now.`) +
-      `<p class="none"><button type="button" class="btn" data-set-open="services">Pick your services</button></p>`;
+      `<p class="none"><button type="button" class="btn" data-set-open="services">Pick your services</button> <button type="button" class="linkish" data-act="anywhere">I don’t need streaming info</button></p>`;
     return;
   }
   const change = `<button type="button" class="linkish" data-set-open="services">Change</button>`;
-  const pool = FILMS.filter(f => isCandidate(f) && passes(f, {basic: true}) && avail(f).tonight).sort(SORTS.match);
-  if (!pool.length) { box.innerHTML = lab(`Your best unseen match on ${esc(phrase)}. ${change}`) + `<p class="none">Nothing unseen is on your services right now.</p>`; return; }
+  const pool = FILMS.filter(f => isCandidate(f) && passes(f, {basic: true}) && (cfg.any || avail(f).tonight)).sort(SORTS.match);
+  if (cfg.any) { if (!pool.length) { box.innerHTML = lab("Your best unseen match.") + `<p class="none">Nothing unseen fits your filters.</p>`; return; } }
+  else if (!pool.length) { box.innerHTML = lab(`Your best unseen match on ${esc(phrase)}. ${change}`) + `<p class="none">Nothing unseen is on your services right now.</p>`; return; }
   const top = pool.slice(0, 6), f = top[ui.roll % top.length], a = avail(f);
-  box.innerHTML = lab(`Your best unseen match on ${esc(phrase)}. ${change}`, top.length > 1) +
+  box.innerHTML = lab(cfg.any ? "Your best unseen match." : `Your best unseen match on ${esc(phrase)}. ${change}`, top.length > 1) +
     `<div class="film-lite" data-id="${esc(f.id)}">
       <button type="button" class="tpst" data-act="open" tabindex="-1" aria-hidden="true">${posterHTML(f, "", 92, 138)}</button>
       <div class="tbody">
@@ -783,6 +789,7 @@ function renderTonight() {
     </div>`;
 }
 function renderStrips() {
+  if (cfg.any) { $("strips").innerHTML = ""; return; }
   const c = FILMS.filter(f => isCandidate(f) && passes(f, {basic: true}));
   const fresh = c.filter(isNewForYou).sort(SORTS.match).slice(0, 8);
   const leaving = c.map(f => [f, avail(f).leave]).filter(([, l]) => l && daysUntil(l) <= SOON_DAYS).sort((x, y) => y[0]._T - x[0]._T).slice(0, 8);
@@ -846,7 +853,7 @@ function barHTML() {
   return `<div class="sq">${SEARCH_ICON}<input type="search" id="q" placeholder="Search films, directors, subgenres" value="${esc(ui.q)}" aria-label="Search films, directors and subgenres" autocomplete="off" spellcheck="false" enterkeyhint="search" aria-autocomplete="list" aria-controls="suggest">
       <div class="suggest" id="suggest" hidden></div></div>
     <div class="pills" role="group" aria-label="Filters and sort">
-      <button type="button" class="pill${ui.svc.size ? " on" : ""}" data-sheet="where" aria-haspopup="dialog">${esc(whereLabel())}</button>
+      ${cfg.any ? "" : `<button type="button" class="pill${ui.svc.size ? " on" : ""}" data-sheet="where" aria-haspopup="dialog">${esc(whereLabel())}</button>`}
       ${pillSelect("fGore", "Gore", GORE_OPTS, ui.gore, "any")}
       ${pillSelect("fLen", "Length", LEN_OPTS, ui.len, "any")}
       ${pillSelect("fLang", "Language", LANG_OPTS, cfg.en ? "1" : "0", "0")}
@@ -939,6 +946,7 @@ function renderWant(keepBar) {
   $("count").innerHTML = `<span>${list.length === all.length ? `${all.length} film${all.length === 1 ? "" : "s"} on your watchlist` : `${list.length} of ${all.length} on your watchlist`}</span>` + chipsHTML();
   if (!all.length) { $("listWant").innerHTML = `<p class="empty">Tap Want on anything in For you and it lands here, ranked by match and grouped by where you can watch it.</p>`; return; }
   if (!list.length) { $("listWant").innerHTML = `<p class="empty">Nothing on your watchlist matches these filters.</p>`; return; }
+  if (cfg.any) { $("listWant").innerHTML = list.map(f => rowHTML(f)).join(""); return; }
   const groups = [["Watch tonight", f => avail(f).tonight], ["Rent", f => !avail(f).tonight && f.rent], ["On other services", f => !avail(f).tonight && !f.rent && avail(f).other.length], ["Not streaming", () => true]];
   const seen = new Set();
   $("listWant").innerHTML = groups.map(([name, test]) => {
@@ -1030,7 +1038,7 @@ function renderTaste() {
       <section><h2>What pushes you away</h2><p>Negative affinity. These sink films down the list rather than hiding them.</p>${neg.length ? barsHTML(neg, 2) : `<p class="hint">Nothing yet. Pass on or score a few films low.</p>`}
         <h2 class="gap">Gore tolerance</h2><p>Your affinity for each gore level. Extreme starts slightly negative until your own ratings say otherwise.</p>${barsHTML(gore, 2)}</section>
     </div>
-    <section class="taste-plan"><h2>Rotate in this month</h2><p class="sub">Your best unseen matches that aren’t on your services, and the cheapest single subscription that unlocks most of them. Cancel after a month, then rotate.</p>
+    <section class="taste-plan"${cfg.any ? " hidden" : ""}><h2>Rotate in this month</h2><p class="sub">Your best unseen matches that aren’t on your services, and the cheapest single subscription that unlocks most of them. Cancel after a month, then rotate.</p>
       ${plan.length ? `<ol class="plan">${plan.map(p => {
         const s = svcCost(p.k);
         return `<li><h3>${esc(svcName(p.k))}<span>${s.p ? `£${s.p.toFixed(2)} a month` : p.k.startsWith("ch:") ? "Prime Video channel" : ""}${s.note ? `, ${esc(s.note)}` : ""}</span></h3>
@@ -1073,6 +1081,7 @@ function renderView(opts) {
   const y = window.scrollY;
   if (v === "for") renderFor(keep && !!$("q"));
   else if (v === "want") renderWant(keep && !!$("q"));
+  else if (v === "browse") renderBrowse(keep && !!$("bq"));
   else if (v === "rated") renderRated(keep && !!$("rq"));
   else if (v === "together") renderTogether(keep);
   else if (v === "profile") renderProfile(keep);
@@ -1090,7 +1099,7 @@ function route() {
   if (pm) { next = "profile"; ui.profileName = pm[1].toLowerCase(); }
   else if (/^together(\/[A-Za-z0-9_-]{16})?$/.test(h)) { next = "together"; ui.listId = h.split("/")[1] || null; }
   else if (/^film=[a-z0-9][a-z0-9-]{0,79}$/.test(h)) { film = h.slice(5); history.replaceState(null, "", location.pathname + "#for"); }
-  else if (["for", "want", "rated", "taste", "welcome"].includes(h)) next = h;
+  else if (["for", "browse", "want", "rated", "taste", "welcome"].includes(h)) next = h;
   if (next !== ui.view) { ui.q = ""; ui.loose = false; }
   ui.view = next;
   ui.focus = null;
@@ -1203,6 +1212,7 @@ function wire() {
     }
     if (a === "untag") { ui.tag = null; refresh(); return; }
     if (a === "dir") { const k = b.dataset.key; filterTo({dir: ui.dir === k && !b.closest("#suggest") ? "" : k, q: b.closest("#suggest") ? "" : ui.q}); return; }
+    if (a === "anywhere") { setCfg({any: 1}, true); return; }
     if (a === "undir") { setDir(""); return; }
     if (a === "clearall") { Object.assign(ui, {q: "", dir: "", tag: null, svc: new Set(), gore: "any", len: "any", loose: false, shown: PAGE}); refresh(); return; }
     if (a === "svc") {
@@ -1339,12 +1349,13 @@ function fillSettings() {
   document.querySelectorAll("#flagChecks [data-flag]").forEach(i => { i.checked = !!cfg.hide[i.dataset.flag]; });
   $("cfgFree").checked = !!cfg.free;
   $("cfgEn").checked = !!cfg.en;
+  $("cfgAny").checked = !!cfg.any;
   document.querySelectorAll("[data-theme-set]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.themeSet === cfg.theme)));
   // HBO Max Standard is a plan of HBO Max, not another service.
   const nSvc = OWNABLE.filter(k => owns(k) && k !== "hbos").length, nHide = Object.values(cfg.hide).filter(Boolean).length;
   const sum = {
     account: acct.user ? "@" + acct.user.handle : acct.server === false ? "This browser only" : "Not signed in",
-    services: nSvc ? `${plural(nSvc, "service")}${cfg.free ? " + free TV" : ""}` : cfg.free ? "Free TV only" : "None picked",
+    services: cfg.any ? "Streaming info off" : nSvc ? `${plural(nSvc, "service")}${cfg.free ? " + free TV" : ""}` : cfg.free ? "Free TV only" : "None picked",
     content: [nHide ? `Hiding ${nHide} flag${nHide === 1 ? "" : "s"}` : "", cfg.en ? "English only" : ""].filter(Boolean).join(" · ") || "Nothing hidden",
     look: {auto: "Match device", dark: "Dark", light: "Light"}[cfg.theme] || "Match device"
   };
@@ -1387,6 +1398,7 @@ function wireSettings() {
     if (t.dataset.svc) setCfg(svcPatch(t.dataset.svc, t.checked));
     else if (t.dataset.flag) setCfg({hide: Object.assign({}, cfg.hide, {[t.dataset.flag]: t.checked ? 1 : 0})});
     else if (t.id === "cfgFree") setCfg({free: t.checked ? 1 : 0});
+    else if (t.id === "cfgAny") { ui.svc = new Set(); if (ui.sort === "leaving") ui.sort = "match"; setCfg({any: t.checked ? 1 : 0}, true); }
     else if (t.id === "cfgEn") setCfg({en: t.checked ? 1 : 0}, true);
     else if (t.id === "importFile" && t.files && t.files[0]) importFile(t.files[0]);
   });

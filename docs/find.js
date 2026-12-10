@@ -9,7 +9,7 @@ const findOn = () => fnd.on === true;
 
 async function checkFind() {
   try { fnd.on = !!(await api("GET", "/api/find/status")).on; } catch (e) { fnd.on = false; }
-  if (fnd.on && FILMS.length && (ui.q || ui.view === "welcome")) refresh({keepBar: true});
+  if (FILMS.length && (ui.view === "browse" || (fnd.on && (ui.q || ui.view === "welcome")))) refresh({keepBar: true});
 }
 
 /* A search result that's already in the pool (or already on your list): same title and year, or the same TMDB id. */
@@ -89,7 +89,7 @@ async function addFromTmdb(tm, how, btn) {
       delete f.h;
       FILMS.push(f); BY.set(f.id, f); FEAT.set(f.id, features(f)); scoreFilm(f); buildDirs();
     }
-    if (fresh || f.added) api("POST", "/api/find/" + encodeURIComponent(tm), {}).catch(() => { /* counting is best effort */ });
+    if ((fresh || f.added) && !f.nh) api("POST", "/api/find/" + encodeURIComponent(tm), {}).catch(() => { /* counting is best effort */ });
     hideDlg($("findDlg"));
     if (how === "want") { if (!eff(f.id).w && !isDone(eff(f.id))) act(f.id, "want"); else refresh({keepBar: true}); }
     else if (!isDone(eff(f.id))) { ui.rating.add(f.id); refresh({keepBar: true}); }

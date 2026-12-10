@@ -9,7 +9,7 @@ import * as auth from "./auth.js";
 import {getState, postState} from "./sync.js";
 import * as lists from "./lists.js";
 import {patchMe, deleteMe, exportMe, publicProfile, hints} from "./account.js";
-import {findStatus, findSearch, findFilm, findAdded, addedFeed, tmdbImage} from "./find.js";
+import {findStatus, browse, findSearch, findFilm, findAdded, addedFeed, tmdbImage} from "./find.js";
 
 /* [method, path pattern, handler(env, request, ctx, params, url)]. :name matches one path segment. */
 const ROUTES = [
@@ -53,6 +53,7 @@ const ROUTES = [
   ["GET", "/api/u/:handle", (env, req, ctx, p) => publicProfile(env, req, p.handle)],
   ["GET", "/api/hints", (env, req) => hints(env, req)],
   ["GET", "/api/find/status", env => findStatus(env)],
+  ["GET", "/api/browse", (env, req, ctx, p, url) => browse(env, req, url)],
   ["GET", "/api/find", (env, req, ctx, p, url) => findSearch(env, req, url)],
   ["GET", "/api/find/:id", (env, req, ctx, p) => findFilm(env, req, p.id)],
   ["POST", "/api/find/:id", (env, req, ctx, p) => findAdded(env, req, p.id)],

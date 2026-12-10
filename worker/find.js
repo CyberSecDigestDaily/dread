@@ -51,14 +51,66 @@ export async function findSearch(env, request, url) {
   const q = String(url.searchParams.get("q") || "").replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 80);
   if (q.length < 2) throw new HttpError(400, "short_query", "Type at least two letters.");
   const data = await tmdb(env, "/search/movie", {query: q, include_adult: "false", language: "en-GB", region: "GB", page: 1});
-  const results = (data.results || []).filter(r => r && Number.isInteger(r.id) && r.title).slice(0, 12).map(r => {
+  return json({q, results: cards(data.results).slice(0, 12)}, 200, {"Cache-Control": "private, max-age=600"});
+}
+function cards(list) {
+  return (list || []).filter(r => r && Number.isInteger(r.id) && r.title).map(r => {
     const out = {tm: r.id, t: String(r.title).slice(0, 200), y: yearOf(r.release_date), lg: lang(r.original_language),
       tp: typeof r.poster_path === "string" && IMG_FILE.test(r.poster_path.slice(1)) ? r.poster_path : undefined,
       d: short(r.overview, 220), h: (r.genre_ids || []).includes(HORROR) ? 1 : 0};
     if (r.original_title && r.original_title !== r.title) out.ot = String(r.original_title).slice(0, 200);
+    if (r.vote_count >= 10 && r.vote_average > 0) out.v = Math.round(r.vote_average * 10) / 10;
     return out;
   });
-  return json({q, results}, 200, {"Cache-Control": "private, max-age=600"});
+}
+
+/* ---- Browse: every film TMDB knows, horror or everything, a page at a time. Filters are fixed choices, so only known
+   values ever reach TMDB. TMDB stops at 500 pages per query; picking a year or decade reaches the rest. ---- */
+const SORTS = {popular: "popularity.desc", top: "vote_average.desc", new: "primary_release_date.desc", old: "primary_release_date.asc"};
+const FREE_SVC = ["tubi", "c4", "bbc", "itvx", "pluto", "plex", "ytf", "rakuten", "mx", "my5"];
+async function providerIds(env, mine) {
+  const want = new Set(mine.split(",").slice(0, 30));
+  if (want.has("hbos")) want.add("hbo");
+  if (want.has("free")) FREE_SVC.forEach(k => want.add(k));
+  const data = await tmdb(env, "/watch/providers/movie", {watch_region: "GB", language: "en-GB"});
+  return (data.results || []).filter(p => want.has(serviceKey(p.provider_name, "flatrate"))).map(p => p.provider_id);
+}
+export async function browse(env, request, url) {
+  await limitIP(env, request, "browse", 240, 600);
+  const get = k => String(url.searchParams.get(k) || "");
+  const page = Math.min(500, Math.max(1, parseInt(get("page"), 10) || 1));
+  const horror = get("scope") !== "all";
+  const q = get("q").replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 80);
+  const reply = (results, pages, total) => json({results, page, pages: Math.min(500, pages || 0), total: total || 0}, 200, {"Cache-Control": "private, max-age=600"});
+  if (q.length >= 2) {
+    const data = await tmdb(env, "/search/movie", {query: q, include_adult: "false", language: "en-GB", region: "GB", page});
+    return reply(cards(data.results).filter(r => !horror || r.h), data.total_pages, data.total_results);
+  }
+  const sort = Object.prototype.hasOwnProperty.call(SORTS, get("sort")) ? get("sort") : "popular";
+  const params = {include_adult: "false", include_video: "false", language: "en-GB", sort_by: SORTS[sort], page};
+  const genre = /^\d{2,5}$/.test(get("genre")) ? get("genre") : "";
+  const genres = [horror ? String(HORROR) : "", genre].filter(Boolean).join(",");
+  if (genres) params.with_genres = genres;
+  if (/^[a-z]{2}$/.test(get("lang"))) params.with_original_language = get("lang");
+  const when = /^(18|19|20)\d\d(s)?$/.exec(get("when"));
+  const today = new Date().toISOString().slice(0, 10);
+  let from = "", to = "";
+  if (when) {
+    const y = parseInt(when[0], 10);
+    from = `${y}-01-01`; to = `${when[2] ? y + 9 : y}-12-31`;
+  }
+  if (sort === "new" && (!to || to > today)) to = today;
+  if (from) params["primary_release_date.gte"] = from;
+  if (to) params["primary_release_date.lte"] = to;
+  // A handful of votes keeps the top of "Top rated" from being films three people have seen.
+  if (sort === "top") params["vote_count.gte"] = horror ? 200 : 500;
+  if (get("mine")) {
+    const ids = await providerIds(env, get("mine"));
+    if (!ids.length) return reply([], 0, 0);
+    Object.assign(params, {watch_region: "GB", with_watch_providers: ids.join("|"), with_watch_monetization_types: "flatrate|free|ads"});
+  }
+  const data = await tmdb(env, "/discover/movie", params);
+  return reply(cards(data.results), data.total_pages, data.total_results);
 }
 
 /* ---- Details: a film record in the same shape as the pool's (data.json), from TMDB ---- */
@@ -144,7 +196,7 @@ function filmRecord(m) {
     imdb: ((m.external_ids || {}).imdb_id) || m.imdb_id || undefined,
     ta: [...tags].sort(), fl: [...flags].sort(), g, ge: 1, o: offersFrom(m["watch/providers"], m.release_date),
     tp: typeof m.poster_path === "string" && IMG_FILE.test(m.poster_path.slice(1)) ? m.poster_path : undefined,
-    h: genres.includes(HORROR) ? 1 : 0
+    h: genres.includes(HORROR) ? 1 : 0, nh: genres.length && !genres.includes(HORROR) ? 1 : undefined
   };
   if (rec.imdb && !/^tt\d{5,10}$/.test(rec.imdb)) delete rec.imdb;
   for (const k of Object.keys(rec)) if (rec[k] === undefined || (Array.isArray(rec[k]) && !rec[k].length && k !== "o")) delete rec[k];
@@ -155,7 +207,7 @@ async function details(env, id) {
   return filmRecord(await tmdb(env, `/movie/${id}`, {language: "en-GB", append_to_response: "credits,release_dates,watch/providers,keywords,external_ids"}));
 }
 export async function findFilm(env, request, rawId) {
-  await limitIP(env, request, "find", 60, 600);
+  await limitIP(env, request, "film", 240, 600);
   return json({film: await details(env, tmId(rawId))}, 200, {"Cache-Control": "private, max-age=3600"});
 }
 
