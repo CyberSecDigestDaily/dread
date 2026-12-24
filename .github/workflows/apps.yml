@@ -143,11 +143,8 @@ jobs:
           xcrun simctl install "$UDID" "$APP"
           xcrun simctl ui "$UDID" appearance dark
           xcrun simctl launch "$UDID" uk.co.dreadlist.app
-          sleep 20
-          xcrun simctl io "$UDID" screenshot "$RUNNER_TEMP/shots/ios-1.png"
-          xcrun simctl openurl "$UDID" "dreadlist://film/lake-mungo-2008"
           sleep 25
-          xcrun simctl io "$UDID" screenshot "$RUNNER_TEMP/shots/ios-2.png"
+          xcrun simctl io "$UDID" screenshot "$RUNNER_TEMP/shots/ios.png"
           xcrun simctl spawn "$UDID" launchctl list | grep dreadlist
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

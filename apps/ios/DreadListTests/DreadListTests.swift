@@ -19,7 +19,8 @@ final class DreadListTests: XCTestCase {
     private func loaded() async throws -> WebModel {
         let web = WebModel()
         web.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
-        try await wait("the site to load") {
+        // The very first load starts WebKit from cold, which takes a build server a while.
+        try await wait("the site to load", seconds: 180) {
             (try? await web.view.evaluateJavaScript("typeof go === 'function' && document.querySelector('.wel, .film') !== null")) as? Bool == true
         }
         return web
