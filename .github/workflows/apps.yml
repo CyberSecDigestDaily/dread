@@ -85,7 +85,7 @@ jobs:
         with: { name: android-screenshot, path: "${{ runner.temp }}/shots", retention-days: 14, if-no-files-found: ignore }
 
   ios:
-    runs-on: macos-latest
+    runs-on: macos-26-intel  # GitHub's Apple silicon runners can queue for so long that the job is dropped
     timeout-minutes: 40
     defaults: { run: { working-directory: apps/ios } }
     steps:
