@@ -100,8 +100,22 @@ jobs:
           "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
           xcodebuild -version
 
-      - name: Build and test on a simulator
+      - name: Check it compiles for a real iPhone
         run: |
+          set -o pipefail
+          xcodebuild -project DreadList.xcodeproj -scheme DreadList -configuration Release -destination "generic/platform=iOS" -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO build 2>&1 | tee "$RUNNER_TEMP/release.log" | grep -E "error:|warning: .*swift|\*\* "
+
+      - name: Build for the simulator
+        run: |
+          set -o pipefail
+          xcodebuild -project DreadList.xcodeproj -scheme DreadList -destination "generic/platform=iOS Simulator" -derivedDataPath build \
+            ONLY_ACTIVE_ARCH=NO build-for-testing 2>&1 | tee "$RUNNER_TEMP/debug.log" | grep -E "error:|warning: .*swift|\*\* "
+
+      - name: Start a simulator
+        timeout-minutes: 15
+        run: |
+          xcrun simctl list devices available | grep -E "^-- iOS|iPhone" | head -30
           UDID=$(xcrun simctl list devices available -j | python3 -c '
           import json, sys
           runtimes = json.load(sys.stdin)["devices"]
@@ -109,18 +123,18 @@ jobs:
           print(phones[-1][1]["udid"])')
           echo "UDID=$UDID" >> "$GITHUB_ENV"
           xcrun simctl boot "$UDID" || true
-          xcrun simctl bootstatus "$UDID" -b > /dev/null
-          set -o pipefail
-          xcodebuild -project DreadList.xcodeproj -scheme DreadList -destination "id=$UDID" -derivedDataPath build \
-            -resultBundlePath "$RUNNER_TEMP/tests.xcresult" test 2>&1 | tee "$RUNNER_TEMP/xcodebuild.log" | grep -E "error:|warning: .*swift|Test Case|\*\* |Executed" 
+          xcrun simctl bootstatus "$UDID" -b | tail -3
 
-      - name: Check it compiles for a real iPhone
+      - name: Test
+        timeout-minutes: 15
         run: |
           set -o pipefail
-          xcodebuild -project DreadList.xcodeproj -scheme DreadList -configuration Release -destination "generic/platform=iOS" -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO build 2>&1 | tee "$RUNNER_TEMP/release.log" | grep -E "error:|\*\* "
+          xcodebuild -project DreadList.xcodeproj -scheme DreadList -destination "id=$UDID" -derivedDataPath build \
+            test-without-building 2>&1 | tee "$RUNNER_TEMP/tests.log" | grep -E "error:|Test Case|\*\* |Executed"
 
       - name: Take screenshots
+        if: "!cancelled() && env.UDID != ''"
+        timeout-minutes: 8
         run: |
           APP=build/Build/Products/Debug-iphonesimulator/DreadList.app
           mkdir -p "$RUNNER_TEMP/shots"
