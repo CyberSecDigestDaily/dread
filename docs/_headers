@@ -19,6 +19,16 @@
 # Film data is for the app, not search results.
 /data.json
   X-Robots-Tag: noindex
+/pool.json
+  X-Robots-Tag: noindex
+/more.json
+  X-Robots-Tag: noindex
+/lines.json
+  X-Robots-Tag: noindex
+/links.json
+  X-Robots-Tag: noindex
+/where/*
+  X-Robots-Tag: noindex
 
 # Pictures shown when a link is shared: other sites and apps have to be able to load them.
 /og.png

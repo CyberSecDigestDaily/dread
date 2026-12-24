@@ -1,8 +1,8 @@
 /* Dread List service worker: keeps the app working without a connection. The network always comes first, so nobody
    gets a stale version; the last good copy is only used when the network fails. Posters keep a small cache of their
    own. Accounts, sync and anything else under /api/ are never stored (except film posters). */
-const CACHE = "dread-v2", POSTERS = "dread-posters-v1", MAX_POSTERS = 500;
-const SHELL = ["/", "/style.css", "/app.js", "/where.js", "/account.js", "/together.js", "/find.js", "/browse.js", "/extras.js", "/import.js", "/plan.js",
+const CACHE = "dread-v3", POSTERS = "dread-posters-v1", MAX_POSTERS = 500;
+const SHELL = ["/", "/style.css", "/app.js", "/where.js", "/fear.js", "/account.js", "/together.js", "/find.js", "/browse.js", "/extras.js", "/import.js", "/plan.js",
   "/favicon.svg", "/manifest.webmanifest", "/fonts/vt323-latin-400-normal.woff2", "/fonts/ibm-plex-sans-latin-400-normal.woff2",
   "/fonts/ibm-plex-sans-latin-500-normal.woff2", "/fonts/ibm-plex-sans-latin-600-normal.woff2"];
 

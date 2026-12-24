@@ -20,6 +20,7 @@ import collections
 import concurrent.futures as cf
 import datetime as dt
 import gzip
+import io
 import json
 import os
 import pathlib
@@ -31,6 +32,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+import dials
 import refresh as R
 
 ROOT = pathlib.Path(__file__).resolve().parent
@@ -136,10 +138,15 @@ def films(ids, append):
                 out[row["id"]] = row["m"]
         return out
 
-    got = {}
-    with cf.ThreadPoolExecutor(WORKERS) as ex:
-        for part in ex.map(batch, list(R.chunks(list(ids), BATCH))):
-            got.update(part)
+    got, left = {}, list(ids)
+    for size in (BATCH, BATCH // 2, BATCH // 4):  # whatever went missing is asked for again, fewer at a time
+        with cf.ThreadPoolExecutor(WORKERS) as ex:
+            for part in ex.map(batch, list(R.chunks(left, size))):
+                got.update(part)
+        left = [i for i in left if str(i) not in got and i not in got]
+        if len(left) < 5:
+            break
+        log(f"  {len(left)} of {len(ids)} didn't come back; asking again")
     return got
 
 
@@ -281,6 +288,28 @@ def fixed(m):
     }
 
 
+def by_hand():
+    films = json.loads((ROOT / "notes.json").read_text(encoding="utf-8"))["films"]
+    return {(R.norm(k.rsplit("|", 1)[0]), int(k.rsplit("|", 1)[1])): v for k, v in films.items()}
+
+
+NOTED = by_hand()
+
+
+def enrich(rec, f):
+    """What TMDB's keywords add to any film: content notes, a better guess at an unchecked gore level, and the fear
+    profile (dials.py). rec is a pool film or a deep cut; f is its TMDB record as kept, or {}."""
+    keys, year = f.get("k") or [], rec.get("y") or 0
+    known = next((NOTED[k] for k in ((R.norm(rec["t"]), year + d) for d in (0, -1, 1)) if k in NOTED), [])
+    flags = set(rec.get("fl") or []) | dials.notes(keys) | set(known)
+    if flags:
+        rec["fl"] = sorted(flags)
+    if keys and rec.get("ge") and rec.get("g"):
+        rec["g"] = dials.better_gore(rec["g"], keys)
+    rec["pr"] = dials.profile(rec.get("tg") or [], rec.get("ta") or [], keys, rec.get("g"), rec.get("y"), rec.get("rn"))
+    return rec
+
+
 def deep_record(tid, f, wd):
     """A deep cut in the shape the page uses for its pool, minus the synopsis (lines.json) and anything empty."""
     text = " ".join([f["t"], f.get("d") or "", *f["k"]]).lower()
@@ -296,6 +325,8 @@ def deep_record(tid, f, wd):
                 else:
                     tags.add(tag)
     tags |= {GENRE_TAGS[g] for g in f["g"] if g in GENRE_TAGS}
+    if "space" in tags and not re.search(r"\bocean|at sea\b|\bboat|underwater|trawler|submarine", text):
+        tags.discard("sea")  # that ship was a spaceship
     cert = f["c"].get("GB") or US_TO_UK.get((f["c"].get("US") or "").upper())
     lang = {"cn": "zh"}.get(f["lg"], f["lg"])
     rec = {
@@ -304,7 +335,37 @@ def deep_record(tid, f, wd):
         "ta": sorted(tags), "fl": sorted(flags), "g": R.gore_estimate(cert, tags, text, splatter), "ge": 1, "tp": f["p"],
         "v": f.get("v"), "vc": f.get("vc"),
     }
-    return {k: v for k, v in rec.items() if v not in (None, [], "", 0)}
+    return enrich({k: v for k, v in rec.items() if v not in (None, [], "", 0)}, f)
+
+
+def fetch_posters(deep):
+    """Small posters for the deep cuts, served from here like the rest (docs/p/t<id>.webp). Returns the ids we have."""
+    try:
+        from PIL import Image
+    except ImportError:
+        log("Pillow isn't installed: deep cuts keep using the site's image proxy")
+        return set()
+    R.POSTERS.mkdir(parents=True, exist_ok=True)
+
+    def get(item):
+        t, f = item
+        out = R.POSTERS / f"t{t}.webp"
+        if out.exists() and out.stat().st_size > 400:
+            return t
+        if not re.fullmatch(r"/[A-Za-z0-9_-]{6,64}\.(jpg|png)", f.get("p") or ""):
+            return None
+        try:
+            req = urllib.request.Request("https://image.tmdb.org/t/p/w154" + f["p"], headers={"user-agent": R.UA})
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                blob = resp.read()
+            with Image.open(io.BytesIO(blob)) as im:
+                im.convert("RGB").save(out, "WEBP", quality=68, method=4)
+            return t
+        except Exception:
+            return None
+
+    with cf.ThreadPoolExecutor(12) as ex:
+        return {t for t in ex.map(get, deep.items()) if t}
 
 
 def is_horror(f, wd):
@@ -399,7 +460,7 @@ def main():
     every = pool_ids | set(wanted)
     old = {i for i in every if stale((known.get(i) or {}).get("at"), DETAILS_DAYS)}
     started = time.time()
-    where, seen = {}, set()
+    where, seen, by_name = {}, set(), {}
     for ids, parts in ((sorted(old), ["watch/providers", *fixed_parts]), (sorted(every - old), ["watch/providers"])):
         for asked, m in films(ids, parts).items():
             tid = str(m["id"])
@@ -418,7 +479,22 @@ def main():
 
     # 3. Which of them are deep cuts: horror by our own reading, and not in the pool already.
     in_pool = {tid_of[i] for i in imdb_ids if i in tid_of}
-    pool_imdb = set(imdb_ids)
+    # A pool film TMDB doesn't know by its IMDb id (JustWatch has a few wrong) is matched by title and year instead.
+    named = {}
+    for t in wanted:
+        if t in known and known[t].get("y"):
+            named.setdefault((R.norm(known[t]["t"]), known[t]["y"]), t)
+    for f in pool:
+        if tid_of.get(f.get("imdb") or "") or not f.get("y"):
+            continue
+        t = next((named[k] for k in ((R.norm(n), f["y"] + d) for n in (f["t"], f.get("ot")) if n for d in (0, 1, -1)) if k in named and named[k] not in in_pool), None)
+        if t:
+            in_pool.add(t)
+            by_name[f["id"]] = t
+            if known[t].get("imdb"):
+                f["imdb"] = known[t]["imdb"]
+    log(f"Matched by title: {len(by_name)}")
+    pool_imdb = {f["imdb"] for f in pool if f.get("imdb")}
     cand = {t: known[t] for t in wanted if t in known and t not in in_pool and known[t].get("imdb") not in pool_imdb}
     ask_wiki = {f["imdb"] for f in cand.values() if f.get("imdb")}
     if stale(state.get("wikied"), WIKI_DAYS) or len(ask_wiki - set(wiki)) > 400:
@@ -432,16 +508,19 @@ def main():
     log(f"Deep cuts: {len(deep)} of {len(cand)}")
 
     # 4. The pool with TMDB ids, for matching films to countries.
-    tid = {f["id"]: tid_of[f["imdb"]] for f in pool if f.get("imdb") in tid_of}
+    tid = {f["id"]: tid_of[f["imdb"]] for f in pool if f.get("imdb") in tid_of} | by_name
     for f in pool:
         if f["id"] in tid:
             f["tid"] = int(tid[f["id"]])
+        enrich(f, known.get(tid.get(f["id"]), {}))
     checked = data.get("checked")
     (DOCS / "data.json").write_text('{"v":2,"checked":"' + str(checked) + '","source":"JustWatch UK, Wikidata","films":[\n' +
                                     ",\n".join(json.dumps(f, ensure_ascii=False, separators=(",", ":")) for f in pool) + "\n]}\n", encoding="utf-8")
     uk_only = {"o", "rent", "buy", "nw", "jw", "cin", "ce", "pop", "ls", "_k"}
     write(DOCS / "pool.json", {"v": 2, "checked": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "source": "TMDB, JustWatch, Wikidata",
                                "films": [{**{k: v for k, v in f.items() if k not in uk_only}, "o": []} for f in pool]})
+    pictured = fetch_posters(deep)
+    log(f"Deep cut posters: {len(pictured)} of {len(deep)}")
     page_id = {t: i for i, t in tid.items()} | {t: f"tmdb-{t}" for t in deep}
     more, lines = [], {}
     for t, f in sorted(deep.items(), key=lambda kv: -(kv[1].get("vc") or 0)):
@@ -449,6 +528,8 @@ def main():
         sim = [page_id[str(x)] for x in f["rec"] if str(x) in page_id][:8]
         if sim:
             r["sim"] = sim
+        if t in pictured:
+            r["pp"] = 1
         more.append(r)
         if f.get("d"):
             lines[r["id"]] = f["d"]

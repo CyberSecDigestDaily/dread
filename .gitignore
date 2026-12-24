@@ -6,6 +6,12 @@ node_modules/
 docs/film/
 docs/lists/
 docs/lists.html
+docs/directors.html
+docs/director/
+docs/streaming.html
+docs/streaming/
+docs/guides.html
+docs/guides/
 docs/og/
 docs/sitemap.xml
 # The phone apps: generated projects, builds and anything that signs them.
