@@ -398,6 +398,13 @@ const uniq = Math.random().toString(36).slice(2, 7);
     ok((await ask("/movie/501", parts[0] + "." + enc({repository_id: "1427314241", repository_owner_id: "270107157", iss: "https://token.actions.githubusercontent.com", aud: ORIGIN, exp: t + 9e6}) + "." + parts[2])).status === 401, "a checked signature moved to another token");
     ok((await ask("/account", good)).status === 404 && (await ask("/movie/501/lists", good)).status === 404, "only film lookups are passed on");
     ok((await ask("/movie/501", good, "POST")).status === 405, "and only to read");
+    r = await fetch(BASE + "/api/build/films?append=watch/providers,evil&ids=501,tt0816556,999999,501;drop,777", {headers: {Authorization: "Bearer " + good}});
+    const lines = (await r.text()).trim().split("\n").map(l => JSON.parse(l));
+    ok(r.status === 200 && lines.length === 4 && lines[0].m.title === "Starfish" && lines[1].id === "tt0816556" && lines[1].m.title === "Lake Mungo" && lines[3].m.id === 777,
+      "many films come back in one answer, in the order asked", lines.map(l => [l.id, l.s, l.m && l.m.title]));
+    ok(lines[2].s === 404 && lines[2].m === null, "with a gap where TMDB has nothing");
+    ok((await fetch(BASE + "/api/build/films?ids=501")).status === 401, "and only for the rebuild");
+    ok((await fetch(BASE + "/api/build/films?ids=", {headers: {Authorization: "Bearer " + good}})).status === 400, "which has to say which films");
   }
 
   console.log(`\n${passed} passed, ${failed} failed`);

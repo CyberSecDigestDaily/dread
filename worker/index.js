@@ -10,7 +10,7 @@ import {getState, postState} from "./sync.js";
 import * as lists from "./lists.js";
 import {patchMe, deleteMe, exportMe, publicProfile, hints} from "./account.js";
 import {filmPage, notFound, appLinks} from "./pages.js";
-import {buildProxy} from "./build.js";
+import {build} from "./build.js";
 import {findStatus, browse, findSearch, findFilm, findAdded, addedFeed, tmdbImage} from "./find.js";
 
 /* [method, path pattern, handler(env, request, ctx, params, url)]. :name matches one path segment. */
@@ -121,7 +121,7 @@ export default {
     if (url.pathname.startsWith("/film/")) return filmPage(env, url);
     if (url.pathname.startsWith("/api/")) {
       let res;
-      try { res = url.pathname.startsWith("/api/build/tmdb/") ? await buildProxy(env, request, url) : await api(request, env, ctx, url); } catch (e) { res = errorResponse(e); }
+      try { res = url.pathname.startsWith("/api/build/") ? await build(env, request, ctx, url) : await api(request, env, ctx, url); } catch (e) { res = errorResponse(e); }
       return withHeaders(res, "api");
     }
     // Profile pages are the app itself; the page reads the name from the path.

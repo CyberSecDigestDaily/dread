@@ -2,7 +2,9 @@
    Actions, proves who it is with the signed token GitHub gives each run (OpenID Connect), and this passes its TMDB
    requests on. Nobody else can use it, and there is no second copy of the key to look after.
 
-     GET /api/build/tmdb/<TMDB path>?<query>    Authorization: Bearer <GitHub Actions OIDC token>
+     GET /api/build/tmdb/<TMDB path>?<query>          one TMDB answer, as it came
+     GET /api/build/films?ids=<ids>&append=<parts>    up to 40 films at once, one line of JSON each
+     Authorization: Bearer <GitHub Actions OIDC token>
 
    A token counts only if GitHub signed it, for this site (audience), for a run of this exact repository, and it hasn't
    expired. Pull requests from forks can't get one. Only the read-only film lookups listed in PATHS are passed on. */
@@ -46,10 +48,37 @@ async function fromTheRebuild(env, request) {
   return true;
 }
 
-export async function buildProxy(env, request, url) {
+const APPEND = new Set(["watch/providers", "release_dates", "keywords", "credits", "external_ids", "recommendations"]);
+const MAX_FILMS = 40; // a Worker may make 50 requests of its own per visit
+
+/* Many films in one answer: {"id": <as asked>, "s": <TMDB's status>, "m": <TMDB's film, or null>}, a line each. The films
+   are copied through as they arrive without being read, so a large answer costs next to nothing here. */
+function films(env, ctx, url) {
+  const ids = (url.searchParams.get("ids") || "").split(",").filter(id => /^(tt\d{5,10}|\d{1,9})$/.test(id)).slice(0, MAX_FILMS);
+  const parts = (url.searchParams.get("append") || "").split(",").filter(p => APPEND.has(p));
+  if (!ids.length) throw new HttpError(400, "bad_ids", "Which films?");
+  const params = [["language", "en-US"]].concat(parts.length ? [["append_to_response", parts.join(",")]] : []);
+  const {readable, writable} = new TransformStream();
+  const say = async text => { const w = writable.getWriter(); await w.write(te.encode(text)); w.releaseLock(); };
+  const copy = async () => {
+    const asked = ids.map(id => tmdbFetch(env, `/movie/${id}`, params, 3600).catch(() => null));
+    for (let i = 0; i < ids.length; i++) {
+      const res = await asked[i], good = res && res.ok && res.body;
+      await say(`{"id":"${ids[i]}","s":${res ? res.status : 0},"m":`);
+      if (good) await res.body.pipeTo(writable, {preventClose: true}); else { if (res && res.body) await res.body.cancel(); await say("null"); }
+      await say("}\n");
+    }
+    await writable.close();
+  };
+  ctx.waitUntil(copy().catch(e => writable.abort(e).catch(() => {})));
+  return new Response(readable, {headers: {"Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store"}});
+}
+
+export async function build(env, request, ctx, url) {
   if (request.method !== "GET") throw new HttpError(405, "method_not_allowed", "Method not allowed.");
   if (!await fromTheRebuild(env, request)) throw new HttpError(401, "not_the_rebuild", "Only the nightly rebuild can use this.");
-  const path = url.pathname.slice("/api/build/tmdb".length);
+  if (url.pathname === "/api/build/films") return films(env, ctx, url);
+  const path = url.pathname.startsWith("/api/build/tmdb/") ? url.pathname.slice("/api/build/tmdb".length) : "";
   if (!PATHS.test(path)) throw new HttpError(404, "not_found", "No such endpoint.");
   const res = await tmdbFetch(env, path, [...url.searchParams].filter(([k]) => k !== "api_key"), 3600);
   // Straight through, unread: the answers are large, and there are thousands of them.
