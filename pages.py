@@ -13,6 +13,7 @@ where each film streams as its page is served. Films with a hand-written pitch, 
 engines; the rest exist so that a shared link has a title and picture, and are marked noindex.
 
 Python standard library, plus Pillow for the pictures (skipped if it isn't installed)."""
+import datetime
 import html
 import json
 import math
@@ -157,6 +158,7 @@ LISTS = [
          h="Films like As Above, So Below", intro="Underground, on camera, and getting less possible by the minute."),
 ]
 LIST_MAX, LIST_MIN = 25, 7
+PEOPLE = {}  # actors and directors with a page of their own: {name: path}
 
 
 def esc(s):
@@ -287,14 +289,14 @@ def page(title, desc, path, body, *, index=True, image="/og.png", kind="website"
 {data}</head>
 <body class="page pub">
 <header class="top"><div class="top-in"><a class="brand" href="/"><i class="rec" aria-hidden="true"></i><span>Dread List</span></a>
-<nav class="pnav" aria-label="Site"><a href="/lists">Lists</a><a href="/streaming">Streaming</a><a href="/directors">Directors</a><a href="/guides">Guides</a></nav>
+<nav class="pnav" aria-label="Site"><a href="/lists">Lists</a><a href="/streaming">Streaming</a><a href="/directors">Directors</a><a href="/actors">Actors</a><a href="/guides">Guides</a></nav>
 <a class="btn" href="/#for">Open the app</a></div></header>
 <main>
 {body}
 </main>
 <footer class="foot">
 <p>The Dread List learns your taste in horror and shows you where each film streams tonight, wherever you are. Free, no ads, no tracking.</p>
-<p><a href="/lists">All lists</a> · <a href="/streaming">By streaming service</a> · <a href="/directors">Directors</a> · <a href="/guides">Guides</a> · <a href="/about">About</a> · <a href="/privacy">Privacy</a></p>
+<p><a href="/lists">All lists</a> · <a href="/streaming">By streaming service</a> · <a href="/directors">Directors</a> · <a href="/actors">Actors</a> · <a href="/guides">Guides</a> · <a href="/about">About</a> · <a href="/privacy">Privacy</a></p>
 <p class="tmdb">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
 </footer>
 </body>
@@ -358,6 +360,8 @@ def film_page(f, lists_for, sims, og, on=()):
     dog = f'<a href="https://www.doesthedogdie.com/search?q={urllib.parse.quote(f["t"])}" rel="noopener nofollow">Does the Dog Die</a>'
     rows.append(f"<dt>Worth knowing</dt><dd>Contains {esc(', '.join(flags[:-1]) + ' and ' + flags[-1] if len(flags) > 1 else flags[0])}. {dog} goes into detail.</dd>" if flags
                 else f"<dt>Worth knowing</dt><dd>We don’t have content notes for this one. {dog} may.</dd>")
+    if f.get("cast"):
+        rows.append("<dt>Who’s in it</dt><dd>" + ", ".join(f'<a href="{PEOPLE[n]}">{esc(n)}</a>' if n in PEOPLE else esc(n) for n in f["cast"]) + "</dd>")
     if tags:
         rows.append(f'<dt>Kind of horror</dt><dd><ul class="fp-tags">{tags}</ul></dd>')
     profile = ""
@@ -365,6 +369,8 @@ def film_page(f, lists_for, sims, og, on=()):
         profile = ('<ul class="dials">' + "".join(f'<li><span class="lbl">{n}</span><span class="trk" aria-hidden="true"><i class="w{v}"></i></span><span class="v">{v}</span></li>'
                                                   for n, v in zip(DIALS, f["pr"])) + '</ul><p class="hint">Out of 9. Worked out from its tags, keywords, certificate and length, so treat it as a guide.</p>')
     also = [s for s in on if s is not crumb][:8]
+    clip = f.get("tr") if re.fullmatch(r"[A-Za-z0-9_-]{11}", f.get("tr") or "") else ""
+    trailer = f' <a class="btn ghost big" href="https://www.youtube.com/watch?v={clip}" rel="noopener">Watch the trailer</a>' if clip else ""
     body = f"""<p class="crumb"><a href="/lists">Horror lists</a>{f' <span aria-hidden="true">/</span> <a href="/lists/{crumb["slug"]}">{esc(crumb["nav"])}</a>' if crumb else ""}</p>
 <article class="fp">
   {poster(f, "fp-img", 200, 284, lazy=False)}
@@ -372,7 +378,7 @@ def film_page(f, lists_for, sims, og, on=()):
     <h1>{esc(f["t"])} <span class="yr">{f.get("y") or ""}</span></h1>
     <p class="fp-f">{facts(f, long=True)}</p>
     <p class="fp-w">{esc(pitch or summary(f))}</p>
-    <p class="btns left"><a class="btn big" href="/#film={f["id"]}">Open in the Dread List</a></p>
+    <p class="btns left"><a class="btn big" href="/#film={f["id"]}">Open in the Dread List</a>{trailer}</p>
     <p class="hint">See how well it matches your taste, and go straight to it on the service you pay for.</p>
   </div>
 </article>
@@ -387,6 +393,8 @@ def film_page(f, lists_for, sims, og, on=()):
         ld["dateCreated"] = str(f["y"])
     if f.get("dir"):
         ld["director"] = [{"@type": "Person", "name": d} for d in f["dir"][:2]]
+    if f.get("cast"):
+        ld["actor"] = [{"@type": "Person", "name": n} for n in f["cast"]]
     if f.get("rn"):
         ld["duration"] = f"PT{f['rn']}M"
     if f.get("ce"):
@@ -416,7 +424,7 @@ def list_page(spec, films, og):
 <p class="btns left"><a class="btn" href="{app}">See which are on your services</a></p>
 <ol class="lp">{"".join(item(f, i + 1) for i, f in enumerate(films))}</ol>
 <section class="lp-how"><h2>How this list works</h2>
-<p>Every film here has been picked and written up by hand, not scraped from a chart. The order weighs how much of the film the theme is, then how well it’s regarded. Yours will differ: score five films in <a href="/">the Dread List</a> and it ranks more than two thousand around your own taste.</p></section>
+<p>Every film here has been picked and written up by hand, not scraped from a chart. The order weighs how much of the film the theme is, then how well it’s regarded. Yours will differ: score five films in <a href="/">the Dread List</a> and it ranks more than ten thousand around your own taste.</p></section>
 <section><h2>More lists</h2><ul class="lp-more">{"".join(f'<li><a href="/lists/{s["slug"]}">{esc(s["nav"])}</a></li>' for s in others)}</ul></section>"""
     ld = {"@context": "https://schema.org", "@type": "ItemList", "name": spec["h"], "url": SITE + path, "numberOfItems": len(films),
           "itemListElement": [{"@type": "ListItem", "position": i + 1, "name": f["t"], "url": f"{SITE}/film/{f['id']}"} for i, f in enumerate(films)]}
@@ -433,7 +441,7 @@ def hub_page(built, made):
         return f'<section><h2>{name}</h2><ul class="lp-more">' + "".join(f'<li><a href="{p}">{esc(n)}</a></li>' for p, n, *_ in ms) + "</ul></section>" if ms else ""
     top = next((m for m in made if m[2] == "Top lists"), None)
     lead = (f'<p class="btns left"><a class="btn" href="{top[0]}">The 100 best horror films</a><a class="btn ghost" href="/streaming">Best on every streaming service</a>'
-            '<a class="btn ghost" href="/directors">Directors</a></p>') if top else ""
+            '<a class="btn ghost" href="/directors">Directors</a>' + ('<a class="btn ghost" href="/actors">Actors</a>' if any(m[2] == "Actors" for m in made) else "") + "</p>") if top else ""
     themes = [(s, fs) for s, fs in built if not s.get("like")]
     likes = [(s, fs) for s, fs in built if s.get("like")]
     body = f"""<h1 class="lp-h">Horror film lists</h1>
@@ -565,12 +573,59 @@ def cards(films, built):
     return made, picture, tidy
 
 
+# ---------- A first helping, for new visitors ----------
+
+def starters():
+    """docs/start.json (the UK) and docs/start-pool.json (everywhere else): the few hundred films someone new sees first,
+    so their page doesn't wait for all of them. The order is starterScore's in docs/app.js: change them together."""
+    clamp = lambda v, a, b: max(a, min(b, v))
+    today = catalogue.TODAY
+
+    def q(f):
+        out = 0.0
+        if isinstance(f.get("im"), (int, float)):
+            out += 0.35 * clamp((f["im"] - 6.3) / 0.8, -2, 2) * min(1, (f.get("iv") or 0) / 6000 + (1 if f.get("cur") or f.get("seed") else 0))
+        if isinstance(f.get("rt"), (int, float)):
+            out += 0.2 * clamp((f["rt"] - 75) / 20, -2, 1.5)
+        return out
+
+    def rank(f):
+        s = q(f) + 0.55 * clamp(math.log10(max(f.get("iv") or 0, 1)) - 4.3, -1, 1.2)
+        s += (0.9 if f.get("p") else 0) + (0.55 if f.get("cur") else 0.35 if f.get("tg") else 0)
+        s -= 0.9 if (f.get("y") or 0) < 1970 else 0.25 if f["y"] < 1980 else 0
+        s -= 1.5 if "animated" in (f.get("tg") or []) + (f.get("ta") or []) else 0
+        return s - (1 if f.get("g") == "X" else 0) - (0 if f.get("ce") else 0.3)
+
+    try:
+        more = len(json.loads((DOCS / "more.json").read_text(encoding="utf-8"))["films"])
+        more += len(json.loads((DOCS / "vault.json").read_text(encoding="utf-8"))["films"])
+    except (OSError, ValueError, KeyError):
+        more = 0
+    for src, out in (("data.json", "start.json"), ("pool.json", "start-pool.json")):
+        try:
+            data = json.loads((DOCS / src).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        fs = sorted(data["films"], key=rank, reverse=True)
+        soon, since = str(today + datetime.timedelta(days=31)), str(today - datetime.timedelta(days=15))
+        pick = fs[:180 if src == "data.json" else 240]
+        pick += sorted(fs, key=lambda f: -(f.get("iv") or 0))[:60]
+        pick += sorted((f for f in fs if f.get("cur")), key=q, reverse=True)[:40]
+        pick += [f for f in fs if (f.get("nw") or [""])[0] >= since][:16]
+        pick += [f for f in fs if any(len(o) > 2 and o[2] and o[2] <= soon for o in f.get("o") or [])][:24]
+        ids = {f["id"] for f in pick}
+        body = {"v": 2, "checked": data.get("checked"), "total": len(fs) + more,
+                "films": [{k: v for k, v in f.items() if k not in ("sim", "pop", "ls", "_k", "al")} for f in data["films"] if f["id"] in ids]}
+        (DOCS / out).write_text(json.dumps(body, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
+
+
 # ---------- Build ----------
 
 TAG_LIST = {s["tag"]: s["slug"] for s in LISTS if s.get("tag")}
 
 
 def main():
+    starters()
     data, films, find = load()
     deep = catalogue.load_tmdb(films)
     if deep is None:
@@ -611,10 +666,12 @@ def main():
         for f in fs:
             on.setdefault(f["id"], []).append(s)
 
-    for d in ("film", "lists", "director", "streaming", "guides"):
+    for d in ("film", "lists", "director", "actor", "streaming", "guides"):
         shutil.rmtree(DOCS / d, ignore_errors=True)
         (DOCS / d).mkdir()
     made, countries, tally = catalogue.build(sys.modules[__name__], films, deep, picture) if deep is not None else ([], [], {})
+    global PEOPLE
+    PEOPLE = {name: path for path, name, group, _, _ in made if group in ("Actors", "Directors")}
     also = {}
     for path, name, group, _, _ in made:
         for m in re.findall(r'href="/film/([a-z0-9-]+)" tabindex', (DOCS / (path.strip("/") + ".html")).read_text(encoding="utf-8")):
@@ -634,7 +691,7 @@ def main():
     (DOCS / "lists.html").write_text(hub_page(built, made), encoding="utf-8")
 
     indexed = [f for f in everything if listed(f)]
-    urls = (["/", "/lists", "/about"] + (["/streaming", "/directors"] if made else []) + [f"/lists/{s['slug']}" for s, _ in built] + [c[0] for c in countries] +
+    urls = (["/", "/lists", "/about"] + (["/streaming", "/directors"] if made else []) + (["/actors"] if any(m[2] == "Actors" for m in made) else []) + [f"/lists/{s['slug']}" for s, _ in built] + [c[0] for c in countries] +
             [m[0] for m in made] + written_guides + [f"/film/{f['id']}" for f in indexed])
     (DOCS / "sitemap.xml").write_text('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
                                       + "".join(f"<url><loc>{SITE}{u}</loc>{f'<lastmod>{catalogue.TODAY}</lastmod>' if u.startswith('/streaming') else ''}</url>\n" for u in urls)

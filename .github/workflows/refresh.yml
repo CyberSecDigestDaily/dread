@@ -67,6 +67,8 @@ jobs:
             docs/more.json
             docs/lines.json
             docs/links.json
+            docs/vault.json
+            docs/people.json
           key: world-${{ github.run_id }}
           restore-keys: world-
 

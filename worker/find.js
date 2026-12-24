@@ -219,6 +219,8 @@ const tmId = raw => { const n = Number(raw); if (!Number.isInteger(n) || n < 1 |
 async function details(env, id, cc) {
   return filmRecord(await tmdb(env, `/movie/${id}`, {language: "en-GB", append_to_response: "credits,release_dates,watch/providers,keywords,external_ids"}), cc);
 }
+/* Any film by its TMDB id, for a page of its own. */
+export const movieByTmdb = (env, id) => tmdb(env, `/movie/${id}`, {language: "en-GB", append_to_response: "credits,watch/providers"});
 /* A film by its IMDb id, with its synopsis and UK services, for the public film pages. */
 export async function movieByImdb(env, imdb) {
   const params = {language: "en-GB", append_to_response: "watch/providers"};

@@ -303,6 +303,16 @@ function migrateAliases() {
 }
 /* Every director in the pool, most films first, for search suggestions. */
 let DIRS = null;
+/* And everyone in at least two of its films. */
+function actors() {
+  const d = dirs();
+  if (!d.cast) {
+    const n = new Map();
+    FILMS.forEach(f => (f.cast || NONE).forEach(p => n.set(p, (n.get(p) || 0) + 1)));
+    d.cast = [...n].filter(x => x[1] > 1).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  }
+  return d.cast;
+}
 function dirs() {
   if (!DIRS || DIRS.n !== FILMS.length) {
     const n = new Map();
@@ -423,6 +433,7 @@ function quality(f) {
   if (typeof f.im === "number") q += 0.35 * clamp((f.im - 6.3) / 0.8, -2, 2) * Math.min(1, (f.iv || 0) / 6000 + (f.cur || f.seed ? 1 : 0));
   else if (typeof f.v === "number") q += 0.35 * clamp((f.v - 6.2) / 0.8, -2, 2) * Math.min(1, (f.vc || 0) / 400);  // deep cuts: TMDB's score and votes
   if (typeof f.rt === "number") q += 0.2 * clamp((f.rt - 75) / 20, -2, 1.5);
+  if (f.vault) q -= 0.5;   // too few votes to know if it's any good: only a strong fit brings it up
   return q;
 }
 const matchPct = T => Math.round(100 / (1 + Math.exp(-1.25 * (T - 1.25))));
@@ -528,11 +539,11 @@ function servicesPhrase() {
 const isCandidate = f => { const e = eff(f.id); return !e.s && !e.seen && !e.x && !f.gone && !f.nh; };
 const hiddenByFlags = f => (f.fl || []).some(x => cfg.hide[x]);
 function hasFeature(f, key) { return featsOf(f.id).some(([k]) => k === key); }
-/* Search matches the start of words in the title, original title, directors, tags, year and language, so "rec"
+/* Search matches the start of words in the title, original title, directors, cast, tags, year and language, so "rec"
    finds [REC] but not Resurrection. */
 function hay(f) {
   if (f._hay === undefined) {
-    f._hay = " " + foldKey([f.t, f.aka, f.ot, (f.dir || []).join(" "), (f.tg || []).concat(f.ta || []).map(t => TAGS[t] || t).join(" "),
+    f._hay = " " + foldKey([f.t, f.aka, f.ot, (f.dir || []).join(" "), (f.cast || []).join(" "), (f.tg || []).concat(f.ta || []).map(t => TAGS[t] || t).join(" "),
       String(f.y || ""), f.lg ? langName(f.lg) + " subtitled" : ""].join(" "));
   }
   return f._hay;
@@ -572,7 +583,7 @@ function passes(f, opts) {
     if (o.basic) return true;
   }
   if (ui.q && !matchesQuery(f, ui.q)) return false;
-  if (ui.dir && !(f.dir || []).includes(ui.dir)) return false;
+  if (ui.dir && !(f.dir || NONE).includes(ui.dir) && !(f.cast || NONE).includes(ui.dir)) return false;
   if (o.loose) return true;
   if (ui.len === "100" && f.rn && f.rn > 100) return false;
   if (ui.tag && !hasFeature(f, ui.tag)) return false;
@@ -793,6 +804,7 @@ function filmSheetHTML(f) {
   const meta = [];
   if (e.s) meta.push(`<dt>Your rating</dt><dd><b class="${scoreClass(e.s)}">${e.s}/10</b> ${esc(SCORE_WORD[e.s])}<small>${e.src === "profile" ? " · imported profile rating" : e.t ? " · " + esc(new Date(e.t).toLocaleDateString(LOC(), {day: "numeric", month: "short", year: "numeric"})) : ""}</small></dd>`);
   if ((f.dir || []).length) meta.push(`<dt>Director</dt><dd>${f.dir.map(d => `<button type="button" class="tag" data-act="dir" data-key="${esc(d)}" title="Only films by ${esc(d)}">${esc(d)}</button>`).join(" ")}</dd>`);
+  if ((f.cast || []).length) meta.push(`<dt>Cast</dt><dd class="cast">${f.cast.map(d => `<button type="button" class="tag" data-act="dir" data-key="${esc(d)}" title="Only films with ${esc(d)}">${esc(d)}</button>`).join(" ")}</dd>`);
   if (f.lg) meta.push(`<dt>Language</dt><dd>${esc(langName(f.lg))}, subtitled</dd>`);
   if (f.ot) meta.push(`<dt>Original title</dt><dd>${esc(f.ot)}</dd>`);
   if ((f.co || []).length) meta.push(`<dt>Made in</dt><dd>${esc(f.co.join(", "))}</dd>`);
@@ -803,7 +815,8 @@ function filmSheetHTML(f) {
   const links = f.jw || !tidOf(f) ? [`<a href="${esc(jwLink(f))}" target="_blank" rel="noopener noreferrer">JustWatch</a>`] : [];
   if (/^tt\d{5,10}$/.test(f.imdb || "")) links.push(`<a href="https://www.imdb.com/title/${esc(f.imdb)}/" target="_blank" rel="noopener noreferrer">IMDb</a>`, `<a href="https://letterboxd.com/imdb/${esc(f.imdb)}/" target="_blank" rel="noopener noreferrer">Letterboxd</a>`);
   if (Number.isInteger(tidOf(f))) links.push(`<a href="https://www.themoviedb.org/movie/${tidOf(f)}" target="_blank" rel="noopener noreferrer">TMDB</a>`);
-  links.push(`<a href="https://www.youtube.com/results?search_query=${encodeURIComponent(f.t + " " + (f.y || "") + " trailer")}" target="_blank" rel="noopener noreferrer">Trailer</a>`);
+  const clip = trailerOf(f), trailer = clip ? "https://www.youtube.com/watch?v=" + clip : "https://www.youtube.com/results?search_query=" + encodeURIComponent(f.t + " " + (f.y || "") + " trailer");
+  if (!clip) links.push(`<a href="${esc(trailer)}" target="_blank" rel="noopener noreferrer">Find a trailer</a>`);
   const pct = n => (n >= 0 ? "+" : "−") + Math.abs(n).toFixed(2);
   const r = done ? null : reasons(f);
   const why = r ? r.pos.map(x => `<span class="p">${esc(x)}</span>`).join("") + r.neg.map(x => `<span class="n">${esc(x)}</span>`).join("") + r.flags.map(x => `<span class="f">${esc(x)}</span>`).join("") : "";
@@ -822,7 +835,7 @@ function filmSheetHTML(f) {
       </div>
     </div>
     <div class="fs-acts"><span class="wbox">${watchHTML(f, a)}</span><span class="acts">${actsHTML(f)}</span>
-      <span class="fs-more">${typeof planBtnHTML === "function" && !done && !f.nh ? planBtnHTML(f) : ""}${typeof shareBtnHTML === "function" ? shareBtnHTML(f) : ""}</span></div>
+      <span class="fs-more">${clip ? `<a class="act" href="${esc(trailer)}" target="_blank" rel="noopener noreferrer">Trailer</a>` : ""}${typeof planBtnHTML === "function" && !done && !f.nh ? planBtnHTML(f) : ""}${typeof shareBtnHTML === "function" ? shareBtnHTML(f) : ""}</span></div>
     ${diaryHTML(f)}
     ${f.w ? `<p class="fs-pitch">${esc(f.w)}</p>` : ""}
     ${f.d ? `<h3>Synopsis</h3><p>${esc(f.d)}</p>` : !f.w ? `<h3>Synopsis</h3><p class="hint">No synopsis saved for this one.</p>` : ""}
@@ -845,6 +858,17 @@ function openFilm(id) {
   renderFilmSheet();
   if (!d.open) { showDlg(d); setTimeout(() => { const c = $("closeFilm"); if (c && !wide()) c.focus({preventScroll: true}); }, 30); }
   if (was !== id) $("fdBody").scrollTop = 0;
+  fillVault(BY.get(id));
+}
+/* The vault's synopses aren't sent with it: each comes from TMDB when its film is opened. */
+async function fillVault(f) {
+  if (!f.vault || f.d || f.asked || typeof api !== "function") return;
+  f.asked = 1;
+  try {
+    const {film} = await api("GET", "/api/find/" + f.tm + "?cc=" + where.cc);
+    f.d = film.d;
+    if (ui.film === f.id && $("filmDlg").open) renderFilmSheet();
+  } catch (e) { f.asked = 0; }
 }
 /* Kept for older calls: opening a film from anywhere now opens its details. */
 const jump = id => openFilm(id);
@@ -1003,7 +1027,7 @@ function whereLabel() {
 }
 const SEARCH_ICON = `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></svg>`;
 function barHTML() {
-  return `<div class="sq">${SEARCH_ICON}<input type="search" id="q" placeholder="Search films, directors, subgenres" value="${esc(ui.q)}" aria-label="Search films, directors and subgenres" autocomplete="off" spellcheck="false" enterkeyhint="search" aria-autocomplete="list" aria-controls="suggest">
+  return `<div class="sq">${SEARCH_ICON}<input type="search" id="q" placeholder="Search films, people, subgenres" value="${esc(ui.q)}" aria-label="Search films, directors, actors and subgenres" autocomplete="off" spellcheck="false" enterkeyhint="search" aria-autocomplete="list" aria-controls="suggest">
       <div class="suggest" id="suggest" hidden></div></div>
     <div class="pills" role="group" aria-label="Filters and sort">
       ${noInfo() ? "" : `<button type="button" class="pill${ui.svc.size ? " on" : ""}" data-sheet="where" aria-haspopup="dialog">${esc(whereLabel())}</button>`}
@@ -1020,9 +1044,11 @@ function suggestHTML(q) {
   if (k.length < 2) return "";
   const starts = s => { const f = foldKey(s); return f.startsWith(k) || f.split(" ").some(w => w.startsWith(k)); };
   const people = dirs().filter(([d]) => starts(d)).slice(0, 4);
+  const names = new Set(people.map(p => p[0])), stars = actors().filter(([d]) => !names.has(d) && starts(d)).slice(0, 4);
   const tags = Object.entries(TAGS).filter(([, l]) => starts(l)).slice(0, 3);
   let html = "";
-  if (people.length) html += `<p class="sg-h">Directors</p>` + people.map(([d, c]) => `<button type="button" class="sg" data-act="dir" data-key="${esc(d)}">${esc(d)}<small>${plural(c, "film")}</small></button>`).join("");
+  const who = (h, xs) => xs.length ? `<p class="sg-h">${h}</p>` + xs.map(([d, c]) => `<button type="button" class="sg" data-act="dir" data-key="${esc(d)}">${esc(d)}<small>${plural(c, "film")}</small></button>`).join("") : "";
+  html += who("Directors", people) + who("Cast", stars);
   if (tags.length) html += `<p class="sg-h">Subgenres</p>` + tags.map(([t, l]) => `<button type="button" class="sg" data-act="tag" data-key="t:${esc(t)}">${esc(l)}</button>`).join("");
   if (typeof findOn === "function" && findOn()) html += `<button type="button" class="sg web" data-act="find">Search every film for “${esc(q.trim())}”<small>Add anything that isn’t in the Dread List yet</small></button>`;
   return html;
@@ -1036,7 +1062,7 @@ function showSuggest(on) {
 }
 function chipsHTML() {
   const x = (act, label, sr) => `<button type="button" class="chipx" data-act="${act}">${esc(label)} <b aria-hidden="true">×</b><span class="sr">${sr}</span></button>`;
-  return (ui.dir ? x("undir", "Dir. " + ui.dir, "Clear the director") : "") + (ui.tag ? x("untag", featLabel(ui.tag), "Clear the tag filter") : "") +
+  return (ui.dir ? x("undir", (FILMS.some(f => (f.dir || NONE).includes(ui.dir)) ? "Dir. " : "With ") + ui.dir, "Clear the person") : "") + (ui.tag ? x("untag", featLabel(ui.tag), "Clear the tag filter") : "") +
     (filtering() ? `<button type="button" class="linkish clearall" data-act="clearall">Clear all</button>` : "");
 }
 /* The Where to watch sheet: tap services on and off; the counts are the films each would leave. */
@@ -1081,7 +1107,7 @@ function renderFor(keepBar) {
   const {list, base, hidden} = forYouList(), shown = list.slice(0, ui.shown), look = lookup();
   ui.base = base;
   const seen = look ? list.filter(f => isDone(eff(f.id))).length : 0;
-  const n = list.length.toLocaleString("en-GB");
+  const n = (browsing && cold() && !where.vault && !ui.mood ? Math.max(where.total, list.length) : list.length).toLocaleString("en-GB");
   const chart = browsing && cold() && ui.sort === "match";
   const mood = moodOf(ui.mood);
   $("forHead").innerHTML = !browsing ? `<h2 class="sr">Results</h2>` : mood ? `<div class="sect"><h2>${esc(mood[1])}</h2><span>${n} unseen films, ${cold() ? "our order for now" : "best match first"}</span></div>`
@@ -1319,6 +1345,8 @@ function route() {
   if (report) openReport(report[0], report[1]);
   const known = () => BY.has(film) || ALIAS.has(film);
   if (film && known()) openFilm(film);
+  else if (/^tmdb-\d+$/.test(film)) fetchFilm(Number(film.slice(5))).then(id => openFilm(id)).catch(() => loadMore().then(() => { if (known()) openFilm(film); else toast("That film isn’t in the Dread List any more."); }));
+  else if (film && where.partial) Promise.resolve(fullPlace()).then(() => known() ? openFilm(film) : loadMore()).then(() => { if (known()) { if (ui.film !== film) openFilm(film); } else toast("That film isn’t in the Dread List any more."); });
   else if (film) loadMore().then(() => { if (known()) openFilm(film); else toast("That film isn’t in the Dread List any more."); });
 }
 /* Go to a view from anywhere, including from a profile page (a different path) without reloading. */
@@ -1695,13 +1723,14 @@ async function boot() {
   applyTheme();
   wire();
   store.del("dread.sync.v1"); // the first version's per-browser token, long unused
-  const today = loadPlace(hereCC()), acctP = initAccount();
-  today.catch(() => { /* dealt with below */ });
+  const fresh = !Object.keys(state.films).length && !(cfg.plan || []).length && !store.get("dread.acct.v1");
+  const today = fresh ? null : loadPlace(hereCC()), acctP = initAccount();
+  if (today) today.catch(() => { /* dealt with below */ });
   earlyWelcome();
   let kept = null;
   try {
     kept = await keptPlace(hereCC());
-    const p = kept || await today;
+    const p = kept || (fresh ? await startPlace(hereCC()).catch(() => loadPlace(hereCC())) : await today);
     setPlace(p);
     prepare(p.films);
   } catch (e) {
@@ -1724,11 +1753,17 @@ async function boot() {
   route();
   if (welPending) welcomeGo(welPending);
   startSync();
-  if (kept) freshen(today);
+  if (kept) freshen(today || loadPlace(hereCC()));
   // Works offline from the second visit. Private windows and some hardened browsers don't allow it, which is fine.
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("/sw.js").catch(() => {});
-    navigator.serviceWorker.ready.then(r => r.active && r.active.postMessage({keep: isHome() ? ["/data.json"] : ["/pool.json", `/where/${where.cc}.json`]})).catch(() => {});
+    keepCopies();
   }
+}
+/* Ask for a copy of the films this page is using, for next time (sw.js). */
+function keepCopies() {
+  if (!("serviceWorker" in navigator)) return;
+  const films = where.partial ? (isHome() ? "/start.json" : "/start-pool.json") : isHome() ? "/data.json" : "/pool.json";
+  navigator.serviceWorker.ready.then(r => r.active && r.active.postMessage({keep: [films].concat(isHome() ? [] : `/where/${where.cc}.json`)})).catch(() => {});
 }
 document.addEventListener("DOMContentLoaded", boot, {once: true});

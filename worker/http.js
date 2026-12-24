@@ -21,7 +21,7 @@ export const SECURITY_HEADERS = {
   "Permissions-Policy": "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=(), browsing-topics=()"
 };
 // The one inline script allowed is the line at the top of index.html, by its fingerprint (tests check they match).
-export const PAGE_CSP = "default-src 'none'; script-src 'self' 'sha256-HJCpxmMAFn9O3gtJQq6Ybizo08688x8EOIIo1exx/Lg='; style-src 'self'; font-src 'self'; img-src 'self' data: blob:; " +
+export const PAGE_CSP = "default-src 'none'; script-src 'self' 'sha256-em63YI2p85qubdDVwF41OeaNk+ypLxPS6x3r7MP9R+o='; style-src 'self'; font-src 'self'; img-src 'self' data: blob:; " +
   "connect-src 'self' https://api.github.com; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests";
 const API_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'";
 

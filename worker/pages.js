@@ -11,7 +11,7 @@
    Also the "not found" page, and the two files that tie the phone apps to this site. */
 
 import {withHeaders, json} from "./http.js";
-import {movieByImdb, serviceKey} from "./find.js";
+import {movieByImdb, movieByTmdb, serviceKey} from "./find.js";
 import {FILM_ID} from "./validate.js";
 import {countryOf, countryName, offersIn} from "./places.js";
 
@@ -68,7 +68,7 @@ export async function appPage(env, request, url) {
 export async function filmPage(env, request, url) {
   const id = url.pathname.slice("/film/".length).replace(/\/$/, "");
   const res = FILM_ID.test(id) ? await asset(env, url, "/film/" + id) : null;
-  if (!res || !isPage(res)) return notFound(env, url);
+  if (!res || !isPage(res)) return await anyFilm(env, request, url, id) || notFound(env, url);
   const out = withHeaders(new HTMLRewriter().on("#live", {
     async element(el) {
       const imdb = el.getAttribute("data-imdb");
@@ -79,6 +79,31 @@ export async function filmPage(env, request, url) {
   out.headers.delete("ETag"); // that was the static file's
   out.headers.set("Cache-Control", "private, max-age=3600");
   return out;
+}
+
+/* A film with no page built for it, so that any film someone shares has a title and a picture. Not for search engines. */
+async function anyFilm(env, request, url, id) {
+  const n = /^tmdb-(\d{1,9})$/.exec(id);
+  if (!n) return null;
+  let m;
+  try { m = await movieByTmdb(env, Number(n[1])); } catch (e) { return null; }
+  if (m.adult || !m.title) return null;
+  const shell = await asset(env, url, "/404");
+  if (!isPage(shell)) return null;
+  const year = /^\d{4}/.test(m.release_date || "") ? m.release_date.slice(0, 4) : "", name = m.title + (year ? ` (${year})` : "");
+  const pic = /^\/[A-Za-z0-9_-]{6,64}\.(jpg|png)$/.test(m.poster_path || "") ? "/i/w342" + m.poster_path : "";
+  const by = ((m.credits || {}).crew || []).filter(c => c.job === "Director").map(c => c.name).slice(0, 2).join(" and ");
+  const facts = [by && "Directed by " + by, m.runtime > 0 && `${m.runtime} minutes`].filter(Boolean).join(" · ");
+  const about = String(m.overview || "").trim().slice(0, 155) || "Where to stream it, and how well it fits your taste.", at = url.origin + "/film/" + id;
+  const meta = [["og:site_name", "Dread List"], ["og:type", "video.movie"], ["og:title", name], ["og:description", about], ["og:url", at], ["og:image", pic ? url.origin + pic : url.origin + "/og.png"]]
+    .map(([k, v]) => `<meta property="${k}" content="${esc(v)}">`).join("");
+  const body = `<article class="fp">${pic ? `<img class="fp-img" src="${esc(pic)}" alt="" width="200" height="300">` : ""}<div class="fp-t"><h1>${esc(m.title)} <span class="yr">${year}</span></h1>
+    <p class="fp-f">${esc(facts)}</p><p class="btns left"><a class="btn big" href="/#film=${id}">Open in the Dread List</a></p>
+    <p class="hint">See how well it matches your taste, and go straight to it on the service you pay for.</p></div></article>${liveHTML(m, countryOf(env, request) || "GB")}`;
+  const page = new HTMLRewriter().on("title", {element(el) { el.setInnerContent(`${name}: where to watch | Dread List`); }})
+    .on("head", {element(el) { el.append(`<meta name="description" content="${esc(about)}"><link rel="canonical" href="${esc(at)}">${meta}`, {html: true}); }})
+    .on("main", {element(el) { el.setInnerContent(body, {html: true}); }}).transform(new Response(shell.body, {headers: {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "private, max-age=3600"}}));
+  return withHeaders(page, "page");
 }
 
 export async function notFound(env, url) {

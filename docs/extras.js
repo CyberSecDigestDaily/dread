@@ -126,9 +126,9 @@ function maybeOnboard() {
 }
 
 /* ---------- Share cards ---------- */
-/* A film's public page, which has a title and picture for wherever the link is pasted. Films that only just joined from
-   TMDB don't have one until the nightly rebuild, so theirs open in the app. */
-const filmURL = f => `${location.origin}${f.added || f.gone || f.foreign || f.nh ? "/#film=" : "/film/"}${encodeURIComponent(f.id)}`;
+/* A film's public page, which has a title and picture for wherever the link is pasted. The server makes one for any film
+   TMDB knows (worker/pages.js); only films that have left the pool open in the app instead. */
+const filmURL = f => `${location.origin}${/^tmdb-\d+$/.test(f.id) || !(f.gone || f.foreign) ? "/film/" : "/#film="}${encodeURIComponent(f.id)}`;
 function shareBtnHTML(f) {
   return `<button type="button" class="act quiet share" data-share="${esc(f.id)}" title="Share this film">Share</button>`;
 }
