@@ -29,6 +29,6 @@
     "ANDROID_APP_ID": "uk.co.dreadlist.app",
     "ANDROID_CERTS": ""
   },
-  "triggers": {"crons": ["41 3 * * *"]},
+  "triggers": {"crons": ["7 * * * *"]},
   "observability": {"enabled": true, "logs": {"invocation_logs": false}}
 }

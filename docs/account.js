@@ -295,6 +295,7 @@ function leaveAccount(text) {
 }
 async function signOut() {
   if (acct.dirty.size || acct.cfgDirty) { try { await pushNow(); } catch (e) { /* best effort */ } }
+  await dropAlerts();
   try { await api("POST", "/api/auth/logout", {}); } catch (e) { /* the cookie is cleared server-side when reachable */ }
   leaveAccount("Signed out. Your list stays in your account.");
 }

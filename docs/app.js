@@ -154,7 +154,7 @@ let cfg = state.cfg;
 function defaultCfg() { return JSON.parse(JSON.stringify(DEFAULT_CFG)); }
 /* Planned nights: [date, film id], one film a night. */
 function cleanPlan(p) {
-  return Array.isArray(p) ? p.filter(n => Array.isArray(n) && /^\d{4}-\d{2}-\d{2}$/.test(n[0]) && /^[a-z0-9][a-z0-9-]{0,79}$/.test(n[1])).slice(0, 100).map(n => [n[0], n[1]]) : [];
+  return Array.isArray(p) ? p.filter(n => Array.isArray(n) && /^\d{4}-\d{2}-\d{2}$/.test(n[0]) && /^[a-z0-9][a-z0-9-]{0,79}$/.test(n[1])).slice(0, 100).map(n => typeof n[2] === "string" ? [n[0], n[1], n[2].slice(0, 80)] : [n[0], n[1]]) : [];
 }
 function normState(s) {
   const out = {v: 3, films: {}, cfg: defaultCfg()};
@@ -1487,7 +1487,7 @@ function wire() {
 /* ---------- Settings ----------
    One dialog, in sections: a menu of sections on phones (tap one to open it, Back to return), the menu and the open
    section side by side on wider screens. */
-const PANES = {account: "Account", services: "Streaming services", content: "Content", look: "Appearance", data: "Your data", about: "About"};
+const PANES = {account: "Account", services: "Streaming services", alerts: "Alerts", content: "Content", look: "Appearance", data: "Your data", about: "About"};
 let setPane = null;
 function setCfg(patch, rebar) {
   state.cfg = cfg = Object.assign({}, cfg, patch, {t: nowISO()});
@@ -1549,6 +1549,7 @@ function showPane(p) {
   $("set-h").textContent = setPane && !wide() ? PANES[setPane] : "Settings";
   const body = d.querySelector(".set-panes");
   if (body) body.scrollTop = 0;
+  if (setPane === "alerts") loadAlerts();
 }
 function openSettings(pane) {
   const d = $("settings");
@@ -1628,11 +1629,14 @@ async function boot() {
   store.del("dread.sync.v1"); // the first version's per-browser token, long unused
   const placeP = loadPlace(hereCC());
   const acctP = initAccount();
+  earlyWelcome();
   try {
     const p = await placeP;
     setPlace(p);
     prepare(p.films);
   } catch (e) {
+    $("view-welcome").hidden = true;
+    $("boot").hidden = false;
     $("boot").textContent = "The film data didn’t load. Check your connection and refresh the page.";
     return;
   }
@@ -1647,6 +1651,7 @@ async function boot() {
   await afterBoot();
   loadMyLists();
   route();
+  if (welPending) welcomeGo(welPending);
   startSync();
   // Works offline from the second visit. Private windows and some hardened browsers don't allow it, which is fine.
   if ("serviceWorker" in navigator) {

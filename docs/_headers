@@ -29,6 +29,8 @@
   X-Robots-Tag: noindex
 /where/*
   X-Robots-Tag: noindex
+/alerts/*
+  X-Robots-Tag: noindex
 
 # Pictures shown when a link is shared: other sites and apps have to be able to load them.
 /og.png

@@ -1,0 +1,7 @@
+<!-- The record dot inside a camcorder's corner marks. One colour: Android tints it. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FFFFFFFF" android:pathData="M12,7.5a4.5,4.5 0 1,0 0,9a4.5,4.5 0 1,0 0,-9z" />
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M7,2.5H2.5V7M17,2.5h4.5V7M7,21.5H2.5V17M17,21.5h4.5V17" />
+</vector>

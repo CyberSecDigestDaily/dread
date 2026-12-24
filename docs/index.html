@@ -41,6 +41,7 @@
 <script src="/import.js" defer></script>
 <script src="/plan.js" defer></script>
 <script src="/diary.js" defer></script>
+<script src="/alerts.js" defer></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to the list</a>
@@ -162,6 +163,7 @@
       <nav class="set-nav" aria-label="Settings sections">
         <button type="button" data-pane="account"><span>Account</span><small></small></button>
         <button type="button" data-pane="services"><span>Streaming services</span><small></small></button>
+        <button type="button" data-pane="alerts"><span>Alerts</span><small>Leaving soon, just arrived</small></button>
         <button type="button" data-pane="content"><span>Content</span><small></small></button>
         <button type="button" data-pane="look"><span>Appearance</span><small></small></button>
         <button type="button" data-pane="data"><span>Your data</span><small>Export, import, clear</small></button>
@@ -184,6 +186,11 @@
           <div class="group">
             <label class="sw"><span>Count free TV as watch tonight<small id="freeNames"></small></span><input type="checkbox" class="tog" id="cfgFree"></label>
           </div>
+        </section>
+
+        <section class="set-pane" data-pane="alerts" hidden aria-labelledby="sp-alerts">
+          <h3 id="sp-alerts">Alerts</h3>
+          <div id="alertBox"></div>
         </section>
 
         <section class="set-pane" data-pane="content" hidden aria-labelledby="sp-content">
