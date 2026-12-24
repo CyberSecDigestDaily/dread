@@ -793,6 +793,11 @@ html.first #boot{display:none !important}
 .pl-row input[type="date"]{padding:7px 10px; border:1px solid var(--rule); border-radius:3px; background:var(--panel); font-size:16px; min-height:38px; color:var(--ink)}
 .film .m.day b{color:var(--ink)}
 .film .m.day.now b{color:var(--hi)}
+.film .m.day{position:relative}
+.film .m.day.then b{color:var(--muted)}
+.film .m.day .pl-date{position:absolute; inset:-4px -4px auto; width:calc(100% + 8px); height:60px; margin:0; padding:0; border:0; opacity:0; cursor:pointer; font-size:16px}
+.film .m.day:hover:has(.pl-date) b{color:var(--hi)}
+.film .m.day:has(.pl-date:focus-visible){outline:2px solid var(--hi); outline-offset:4px; border-radius:3px}
 .film .m.day small{display:block; margin:3px 0 0; font:400 11px/1.2 var(--f-body); color:var(--muted)}
 #view-plan .btns{margin-top:12px}
 @media (max-width:699px){

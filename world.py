@@ -45,7 +45,8 @@ STATE = ROOT / "cache" / "world.json.gz"
 SITE = os.environ.get("DREAD_SITE", "https://dreadlist.co.uk")
 TODAY = dt.date.today()
 HOME = "GB"
-BATCH, WORKERS = 40, 5
+# Films per request. Cloudflare's free plan gives a visit 10ms of work, which is eight or nine films passed on.
+BATCH, WORKERS = 8, 5
 MIN_FILMS = 150        # a country needs this many streaming films to be offered
 DETAILS_DAYS = 30      # a film's fixed details are asked for again after this long; where it streams, every night
 WIKI_DAYS = 21
@@ -137,14 +138,14 @@ def films(ids, append):
                 continue
             try:
                 row = json.loads(line)
-            except json.JSONDecodeError:  # cut off part-way: those films wait for tomorrow
+            except ValueError:  # cut off part-way: those films wait for tomorrow
                 continue
             if row.get("m"):
                 out[row["id"]] = row["m"]
         return out
 
     got, left = {}, list(ids)
-    for size in (BATCH, BATCH // 2, BATCH // 4):  # whatever went missing is asked for again, fewer at a time
+    for size in (BATCH, BATCH // 2, BATCH // 4, 1):  # whatever went missing is asked for again, fewer at a time
         with cf.ThreadPoolExecutor(WORKERS) as ex:
             for part in ex.map(batch, list(R.chunks(left, size))):
                 got.update(part)
@@ -475,6 +476,12 @@ def write(path, data):
     path.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
 
 
+def save(state):
+    STATE.parent.mkdir(exist_ok=True)
+    with gzip.open(STATE, "wt", encoding="utf-8", compresslevel=6) as fh:
+        json.dump(state, fh, ensure_ascii=False, separators=(",", ":"))
+
+
 def stale(day, days):
     return not day or day < (TODAY - dt.timedelta(days=days)).isoformat()
 
@@ -542,7 +549,8 @@ def main():
             seen.add(tid)
     log(f"Looked up {len(seen)} of {len(every)} films in {time.time() - started:.0f}s ({len(old)} in full)")
     if len(seen) < 0.6 * len(every):
-        log("Too many lookups failed to trust; keeping the last run's files.")
+        log("Too many lookups failed to trust; keeping the last run's files, and what did arrive for next time.")
+        save({**state, "films": known})
         return 0
 
     # 3. Which of them are deep cuts: horror by our own reading, and not in the pool already.
@@ -658,9 +666,7 @@ def main():
     live = in_pool | set(deep) | set(wanted) | quiet
     state.update(films={t: f for t, f in known.items() if t in live}, tid={i: t for i, t in tid_of.items() if i in pool_imdb},
                  wiki=wiki, links=links, deep=sorted(wanted), total=total)
-    STATE.parent.mkdir(exist_ok=True)
-    with gzip.open(STATE, "wt", encoding="utf-8", compresslevel=6) as fh:
-        json.dump(state, fh, ensure_ascii=False, separators=(",", ":"))
+    save(state)
     size = lambda p: len(gzip.compress(p.read_bytes(), 6)) // 1024
     log("Sizes, compressed: " + ", ".join(f"{p.name} {size(p)}KB" for p in [DOCS / n for n in ("data.json", "pool.json", "more.json", "lines.json", "links.json", "vault.json", "people.json")] +
                                           [WHERE / f"{cc}.json" for cc in ("US", "GB", "DE") if cc in kept]))
