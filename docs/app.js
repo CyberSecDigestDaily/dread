@@ -1039,12 +1039,16 @@ function barHTML() {
     <p class="count" id="count"></p>`;
 }
 /* As you type: matching directors and subgenres to filter by, and (with TMDB switched on) a search of every film. */
+const startsWith = k => s => { const f = foldKey(s); return f.startsWith(k) || f.split(" ").some(w => w.startsWith(k)); };
+/* Directors, then cast, whose first or last name starts this way: [name, films] each, four at most. */
+function peopleLike(k) {
+  const starts = startsWith(k), people = dirs().filter(([d]) => starts(d)).slice(0, 4), names = new Set(people.map(p => p[0]));
+  return [people, actors().filter(([d]) => !names.has(d) && starts(d)).slice(0, 4)];
+}
 function suggestHTML(q) {
   const k = foldKey(q);
   if (k.length < 2) return "";
-  const starts = s => { const f = foldKey(s); return f.startsWith(k) || f.split(" ").some(w => w.startsWith(k)); };
-  const people = dirs().filter(([d]) => starts(d)).slice(0, 4);
-  const names = new Set(people.map(p => p[0])), stars = actors().filter(([d]) => !names.has(d) && starts(d)).slice(0, 4);
+  const starts = startsWith(k), [people, stars] = peopleLike(k);
   const tags = Object.entries(TAGS).filter(([, l]) => starts(l)).slice(0, 3);
   let html = "";
   const who = (h, xs) => xs.length ? `<p class="sg-h">${h}</p>` + xs.map(([d, c]) => `<button type="button" class="sg" data-act="dir" data-key="${esc(d)}">${esc(d)}<small>${plural(c, "film")}</small></button>`).join("") : "";
@@ -1463,7 +1467,7 @@ function wire() {
     }
     if (a === "mood") { setMood(b.dataset.key); return; }
     if (a === "untag") { ui.tag = null; refresh(); return; }
-    if (a === "dir") { const k = b.dataset.key; filterTo({dir: ui.dir === k && !b.closest("#suggest") ? "" : k, q: b.closest("#suggest") ? "" : ui.q}); return; }
+    if (a === "dir") { const k = b.dataset.key; filterTo({dir: ui.dir === k && !b.closest("#suggest, .br-who") ? "" : k, q: b.closest("#suggest, .br-who") ? "" : ui.q}); return; }
     if (a === "anywhere") { setCfg({any: 1}, true); return; }
     if (a === "ratefew") { startOnboarding(1); return; }
     if (a === "import") { hideDlg($("settings")); openImport(); return; }

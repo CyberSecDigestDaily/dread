@@ -62,7 +62,7 @@ function brBar() {
   const langs = [["", "Any language"]].concat(BR_LANG.map(l => [l, l === "en" ? "English" : langName(l)]));
   return `<div class="seg br-scope" role="group" aria-label="Which films">
       <button type="button" data-scope="horror" aria-pressed="${br.scope === "horror"}">All horror</button><button type="button" data-scope="all" aria-pressed="${br.scope === "all"}">All films</button></div>
-    <div class="sq">${SEARCH_ICON}<input type="search" id="bq" placeholder="${br.scope === "horror" ? "Search every horror film" : "Search every film"}" value="${esc(br.q)}" aria-label="Search" autocomplete="off" spellcheck="false" enterkeyhint="search"></div>
+    <div class="sq">${SEARCH_ICON}<input type="search" id="bq" placeholder="${br.scope === "horror" ? "Search every horror film, or a person" : "Search every film, or a person"}" value="${esc(br.q)}" aria-label="Search" autocomplete="off" spellcheck="false" enterkeyhint="search"></div>
     <div class="pills" role="group" aria-label="Filters and sort"${br.q.trim().length >= 2 ? " hidden" : ""}>
       ${brServices().length ? pillSelect("brMine", "Where", [["0", "Anywhere"], ["1", "On my services"]], br.mine ? "1" : "0", "0") : ""}
       ${pillSelect("brSort", "Sort", BR_SORT, br.sort, "popular")}
@@ -81,9 +81,12 @@ function brResults() {
     const src = f && posterSrc(f) || (r.tp ? "/i/w185" + r.tp : null);
     return `<li><button type="button" data-tm="${r.tm}"${f ? ` data-fid="${esc(f.id)}"` : ""} aria-haspopup="dialog">${src ? `<img src="${esc(src)}" alt="" loading="lazy" decoding="async" width="185" height="278">` : `<span class="blank" aria-hidden="true">?</span>`}${mark ? `<span class="mk">${mark}</span>` : ""}<b>${esc(r.t)}</b><small>${esc(r.y || "")}${r.v ? ` · ★ ${r.v.toFixed(1)}` : ""}</small></button></li>`;
   }).join("");
+  // TMDB's film search only knows titles, so people come from the Dread List's own films.
+  const k = foldKey(br.q), who = k.length < 3 ? [] : peopleLike(k).flat();
+  const people = who.length ? `<p class="br-who">${who.map(([d, n]) => `<button type="button" class="act" data-act="dir" data-key="${esc(d)}">${esc(d)} · ${plural(n, "film")}</button>`).join("")}</p>` : "";
   const state = br.err ? `<p class="err">${esc(br.err)}</p>` : br.busy ? `<p class="hint">Loading…</p>`
-    : br.list.length ? "" : `<p class="empty">Nothing found. Loosen a filter${br.scope === "horror" ? ", or switch to All films" : ""}.</p>`;
-  box.innerHTML = (cards ? `<ul class="grid">${cards}</ul>` : "") + state +
+    : br.list.length ? "" : people ? `<p class="hint">No film has that title.</p>` : `<p class="empty">Nothing found. Loosen a filter${br.scope === "horror" ? ", or switch to All films" : ""}.</p>`;
+  box.innerHTML = people + (cards ? `<ul class="grid">${cards}</ul>` : "") + state +
     (br.page < br.pages && !br.busy ? `<button type="button" class="more" data-more>Load more</button>` : "") +
     (br.page >= 500 && br.pages >= 500 ? `<p class="hint">That’s as deep as one list goes. Pick a year to reach the rest.</p>` : "") +
     `<p class="hint small">Film data from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.</p>`;
