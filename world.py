@@ -23,6 +23,7 @@ import collections
 import concurrent.futures as cf
 import datetime as dt
 import gzip
+import http.client
 import io
 import json
 import os
@@ -34,6 +35,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 
 import dials
 import refresh as R
@@ -45,8 +47,8 @@ STATE = ROOT / "cache" / "world.json.gz"
 SITE = os.environ.get("DREAD_SITE", "https://dreadlist.co.uk")
 TODAY = dt.date.today()
 HOME = "GB"
-# Films per request. Cloudflare's free plan gives a visit 10ms of work, which is eight or nine films passed on.
-BATCH, WORKERS = 8, 5
+# Films per request. Cloudflare's free plan gives a visit 10ms of work, and passing on eight films takes about 12.
+BATCH, WORKERS = 5, 5
 MIN_FILMS = 150        # a country needs this many streaming films to be offered
 DETAILS_DAYS = 30      # a film's fixed details are asked for again after this long; where it streams, every night
 WIKI_DAYS = 21
@@ -98,8 +100,14 @@ def ask(path, params):
         try:
             req = urllib.request.Request(url, headers={"authorization": "Bearer " + token(), "user-agent": R.UA, "accept-encoding": "gzip"})
             with urllib.request.urlopen(req, timeout=120) as resp:
-                raw = resp.read()
-                return gzip.decompress(raw) if resp.headers.get("content-encoding") == "gzip" else raw
+                try:
+                    raw = resp.read()
+                except http.client.IncompleteRead as exc:
+                    if path != "/films":
+                        raise
+                    # Cut off part-way: the whole films in it still count.
+                    raw = exc.partial
+                return zlib.decompressobj(31).decompress(raw) if resp.headers.get("content-encoding") == "gzip" else raw
         except urllib.error.HTTPError as exc:
             if exc.code == 404:
                 return None
@@ -107,7 +115,7 @@ def ask(path, params):
             if exc.code == 401:
                 _token["at"] = 0.0
             time.sleep(11 if exc.code == 429 else 3 * (attempt + 1))
-        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as exc:
+        except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException, zlib.error) as exc:
             log(f"  {path} failed: {exc}")
             time.sleep(3 * (attempt + 1))
     return None
@@ -145,7 +153,7 @@ def films(ids, append):
         return out
 
     got, left = {}, list(ids)
-    for size in (BATCH, BATCH // 2, BATCH // 4, 1):  # whatever went missing is asked for again, fewer at a time
+    for size in (BATCH, 3, 2, 1):  # whatever went missing is asked for again, fewer at a time
         with cf.ThreadPoolExecutor(WORKERS) as ex:
             for part in ex.map(batch, list(R.chunks(left, size))):
                 got.update(part)
