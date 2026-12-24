@@ -70,6 +70,10 @@ final class DreadListTests: XCTestCase {
 
     func testAWidgetTapOpensTheFilm() async throws {
         let web = try await loaded()
+        web.open(URL(string: "dreadlist://film/lake-mungo-2008")!)
+        try await wait("the film's details") {
+            (try? await web.view.evaluateJavaScript("(d => d.open && d.textContent.includes('Lake Mungo'))(document.getElementById('filmDlg'))")) as? Bool == true
+        }
         web.open(URL(string: "dreadlist://want")!)
         try await wait("the watchlist") { web.view.url?.fragment == "want" }
         // Not a film's address: ignored.
