@@ -78,7 +78,7 @@ function brResults() {
   const cards = br.list.map(r => {
     const f = find(r), e = f ? eff(f.id) : EMPTY;
     const mark = e.s ? e.s + "/10" : e.w ? "Wanted" : e.seen ? "Seen" : e.x ? "Passed" : "";
-    const src = f && posterSrc(f) || (r.tp ? "/api/img/w185" + r.tp : null);
+    const src = f && posterSrc(f) || (r.tp ? "/i/w185" + r.tp : null);
     return `<li><button type="button" data-tm="${r.tm}"${f ? ` data-fid="${esc(f.id)}"` : ""} aria-haspopup="dialog">${src ? `<img src="${esc(src)}" alt="" loading="lazy" decoding="async" width="185" height="278">` : `<span class="blank" aria-hidden="true">?</span>`}${mark ? `<span class="mk">${mark}</span>` : ""}<b>${esc(r.t)}</b><small>${esc(r.y || "")}${r.v ? ` · ★ ${r.v.toFixed(1)}` : ""}</small></button></li>`;
   }).join("");
   const state = br.err ? `<p class="err">${esc(br.err)}</p>` : br.busy ? `<p class="hint">Loading…</p>`
@@ -105,7 +105,7 @@ async function brOpen(btn) {
       f = Object.assign({}, film, {added: 1, browse: 1});
       delete f.h;
       placeFilm(f);
-      BY.set(f.id, f); FEAT.set(f.id, features(f)); scoreFilm(f);
+      BY.set(f.id, f); scoreFilm(f);
     }
     openFilm(f.id);
   } catch (e) { toast(e.message || "That didn’t work."); }
@@ -116,7 +116,6 @@ function keepBrowsed(id) {
   const f = BY.get(id);
   if (!f || !f.browse || FILMS.includes(f)) return;
   FILMS.push(f);
-  buildDirs();
   if (!f.nh && f.tm) api("POST", "/api/find/" + f.tm, {}).catch(() => { /* counting is best effort */ });
 }
 function wireBrowse() {

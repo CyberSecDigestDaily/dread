@@ -9,7 +9,7 @@
 @font-face{font-family:"IBM Plex Mono"; src:url("fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2"); font-weight:400; font-display:swap}
 
 :root{
-  --bg:#12110C; --panel:#1B1A12; --sunk:#0D0C08; --ink:#EFE6B8; --muted:#9E9671; --faint:#6E684C; --rule:#2F2D1F;
+  --bg:#12110C; --panel:#1B1A12; --sunk:#0D0C08; --ink:#EFE6B8; --muted:#9E9671; --faint:#8A8362; --rule:#2F2D1F;
   --hi:#E9D66B; --hi-ink:#14130C; --rec:#FF4433; --good:#B9C97A;
   --g-L:#9FB06A; --g-M:#E2A646; --g-H:#FF7A5C; --g-X:#FF4433;
   --f-osd:"VT323","IBM Plex Mono",ui-monospace,monospace;
@@ -20,16 +20,16 @@
 }
 @media (prefers-color-scheme: light){
   :root:not([data-theme="dark"]){
-    --bg:#E9E0AF; --panel:#F2ECCB; --sunk:#DED4A0; --ink:#1F1D0F; --muted:#5F5835; --faint:#8A8257; --rule:#C6BB87;
-    --hi:#1F1D0F; --hi-ink:#F2ECCB; --rec:#BF2617; --good:#4C5E1F;
-    --g-L:#4F5B27; --g-M:#8A5300; --g-H:#A3301B; --g-X:#BF2617;
+    --bg:#E9E0AF; --panel:#F2ECCB; --sunk:#DED4A0; --ink:#1F1D0F; --muted:#5F5835; --faint:#625B37; --rule:#C6BB87;
+    --hi:#1F1D0F; --hi-ink:#F2ECCB; --rec:#B92315; --good:#4C5E1F;
+    --g-L:#4F5B27; --g-M:#824E00; --g-H:#A3301B; --g-X:#B92315;
     color-scheme:light;
   }
 }
 :root[data-theme="light"]{
-  --bg:#E9E0AF; --panel:#F2ECCB; --sunk:#DED4A0; --ink:#1F1D0F; --muted:#5F5835; --faint:#8A8257; --rule:#C6BB87;
-  --hi:#1F1D0F; --hi-ink:#F2ECCB; --rec:#BF2617; --good:#4C5E1F;
-  --g-L:#4F5B27; --g-M:#8A5300; --g-H:#A3301B; --g-X:#BF2617;
+  --bg:#E9E0AF; --panel:#F2ECCB; --sunk:#DED4A0; --ink:#1F1D0F; --muted:#5F5835; --faint:#625B37; --rule:#C6BB87;
+  --hi:#1F1D0F; --hi-ink:#F2ECCB; --rec:#B92315; --good:#4C5E1F;
+  --g-L:#4F5B27; --g-M:#824E00; --g-H:#A3301B; --g-X:#B92315;
   color-scheme:light;
 }
 
@@ -254,7 +254,7 @@ a.watch:hover{filter:brightness(1.08); border-color:var(--ink)}
 .rate10{display:inline-flex; flex-direction:column; align-items:flex-end; gap:3px; --fill:var(--hi)}
 .rate10.s-low{--fill:var(--rec)} .rate10.s-mid{--fill:var(--g-M)} .rate10.s-good{--fill:var(--good)} .rate10.s-hi{--fill:var(--hi)}
 .rate10 .cells{display:inline-flex; border:1px solid var(--rule); border-radius:3px}
-.rate10 .cells button{background:none; border:0; border-right:1px solid var(--rule); width:23px; min-height:32px; padding:0; font:400 12px/1 var(--f-mono); color:var(--muted)}
+.rate10 .cells button{background:none; border:0; border-right:1px solid var(--rule); width:24px; min-height:32px; padding:0; font:400 12px/1 var(--f-mono); color:var(--muted)}
 .rate10 .cells button:last-child{border-right:0}
 .rate10 .cells button.on{background:color-mix(in srgb, var(--fill) 26%, transparent); color:var(--ink)}
 .rate10 .cells button[aria-pressed="true"]{background:var(--fill); color:var(--hi-ink); font-weight:600}
@@ -264,7 +264,7 @@ a.watch:hover{filter:brightness(1.08); border-color:var(--ink)}
 }
 .rate10 .rfoot{display:flex; align-items:baseline; justify-content:flex-end; gap:12px}
 .rate10 .rword{font-size:11px; line-height:14px; color:var(--muted); white-space:nowrap}
-.rate10 .clear{font-size:11px; line-height:14px; padding:0}
+.rate10 .clear{font-size:11px; line-height:14px; padding:5px 4px; margin:-5px -4px}
 .film.done .watch.mine{background:none; color:var(--hi); border-color:var(--rule)}
 .film.done .watch.mine:hover{border-color:var(--hi)}
 @media (min-width:880px){
@@ -335,7 +335,7 @@ dialog.sheet[open]{display:flex; animation:sheet-up .22s ease-out}
 .fs-acts .acts{margin-left:auto}
 .fs-acts .rate10{align-items:flex-start}
 .fs-pitch{font-size:16px; margin:14px 0 0}
-.fsheet h4{margin:18px 0 6px; font-size:12px; font-weight:500; color:var(--muted); letter-spacing:.02em}
+.fsheet h3{margin:18px 0 6px; font-size:12px; font-weight:500; color:var(--muted); letter-spacing:.02em}
 .fsheet p{margin:0 0 8px; max-width:72ch}
 .fsheet dl{display:grid; grid-template-columns:auto minmax(0,1fr); gap:4px 14px; margin:0; font-size:14px}
 .fsheet dt{color:var(--muted)} .fsheet dd{margin:0}
@@ -418,7 +418,7 @@ dialog.sheet[open]{display:flex; animation:sheet-up .22s ease-out}
 .bars{list-style:none; margin:0; padding:0; display:grid; gap:3px}
 .bars li{display:grid; grid-template-columns:minmax(0,170px) minmax(0,1fr) 44px 30px; gap:10px; align-items:center; font-size:13px}
 .bars .lbl{overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
-.bars button.lbl{all:unset; cursor:pointer; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; border-bottom:1px solid transparent}
+.bars button.lbl{all:unset; cursor:pointer; line-height:24px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; border-bottom:1px solid transparent}
 .bars button.lbl:hover{border-bottom-color:var(--ink)}
 .bars button.lbl:focus-visible{outline:2px solid var(--hi)}
 .bars .trk{position:relative; height:10px; background:var(--sunk); border-radius:1px}
@@ -463,7 +463,7 @@ kbd{font:400 11px/1 var(--f-mono); border:1px solid var(--rule); border-bottom-w
 .btn.ghost{background:none; color:var(--ink); border-color:var(--rule)}
 .btn.ghost:hover{border-color:var(--ink)}
 .btn.danger{color:var(--rec)}
-.btn[disabled]{opacity:.6; cursor:progress}
+.btn[disabled], .btn[aria-disabled="true"]{opacity:.6; cursor:progress}
 .btn.file{position:relative; overflow:hidden}
 .btn.file input{position:absolute; inset:0; opacity:0; cursor:pointer}
 a.btn{text-decoration:none}
@@ -481,7 +481,7 @@ details summary{cursor:pointer; font-size:14px}
 dialog label:not(.check):not(.btn):not(.sw):not(.pill){font-size:12px; color:var(--muted); margin-top:6px; display:block}
 dialog input[type="password"], dialog input[type="text"]{width:100%; padding:9px 10px; border:1px solid var(--rule); border-radius:3px; background:var(--bg); font-size:16px}
 .check{display:flex; align-items:flex-start; gap:8px; font-size:14px; cursor:pointer}
-.check input{width:16px; height:16px; margin:3px 0 0; accent-color:var(--hi); flex:none}
+.check input{width:24px; height:24px; margin:-1px 0 0; accent-color:var(--hi); flex:none}
 .check small{color:var(--muted)}
 .plain{list-style:none; margin:10px 0; padding:0; display:grid; gap:8px}
 .plain a{color:var(--ink)}
@@ -661,6 +661,10 @@ dialog input[type="password"], dialog input[type="text"]{width:100%; padding:9px
 .foot .tmdb{font-size:11px; color:var(--faint)}
 
 /* Welcome */
+/* A first visit: the welcome is in the page already, and shows before any script or film data has loaded (see the script
+   at the top of index.html, and earlyWelcome). */
+html.first #view-welcome[hidden]{display:block !important}
+html.first #boot{display:none !important}
 .wel{max-width:640px; padding:34px 0 8px}
 .wel-osd{display:flex; align-items:center; gap:10px; margin:0 0 18px; font:400 26px/1 var(--f-osd); letter-spacing:.06em; color:var(--ink)}
 .wel-osd .rec{width:12px; height:12px; animation:blink 1.6s steps(2,start) infinite}
@@ -670,12 +674,16 @@ dialog input[type="password"], dialog input[type="text"]{width:100%; padding:9px
 .wel .btns{margin-bottom:12px}
 .btn.big{font-size:16px; padding:11px 18px; min-height:46px}
 .wel-steps{list-style:none; counter-reset:s; margin:30px 0 8px; padding:0; display:grid; gap:12px}
-@media (min-width:820px){ .wel-steps{grid-template-columns:repeat(3, minmax(0,1fr))} }
+.wel-steps li{align-content:start}
+@media (min-width:640px){ .wel-steps{grid-template-columns:1fr 1fr} }
+@media (min-width:1000px){ .wel-steps{grid-template-columns:repeat(4, minmax(0,1fr))} }
 .wel-steps li{counter-increment:s; display:grid; gap:4px; padding:14px 16px; border:1px solid var(--rule); border-radius:4px; background:var(--panel)}
 .wel-steps li::before{content:"0" counter(s); font:400 28px/1 var(--f-osd); color:var(--hi)}
 .wel-steps b{font-size:16px}
 .wel-steps span{font-size:14px; color:var(--muted)}
-.wel-peek{margin-top:26px}
+.wel-peek{margin-top:26px; min-height:292px}
+.wel-more{margin:22px 0 0; font-size:14px}
+.wel-more a{display:inline-block; padding:4px 0; margin-right:18px}
 .wel-peek ol{display:flex; gap:12px; overflow-x:auto; scrollbar-width:none; scroll-padding:0 16px; margin:10px -16px 0; padding:0 16px 4px}
 .wel-peek ol::-webkit-scrollbar{display:none}
 .wel-peek li{flex:0 0 112px; position:relative}
@@ -876,8 +884,8 @@ dialog input[type="password"], dialog input[type="text"]{width:100%; padding:9px
 }
 
 /* The lists, from the bottom of the app. */
-.foot-lists{display:flex; flex-wrap:wrap; gap:4px 14px; margin:0 0 12px !important}
-.foot-lists a{color:var(--muted)}
+.foot-lists{display:flex; flex-wrap:wrap; gap:0 14px; margin:0 0 12px !important}
+.foot-lists a{color:var(--muted); padding:5px 0}
 .tbl{overflow-x:auto; margin:20px 0 0}
 .tbl table{border-collapse:collapse; width:100%; font-size:15px}
 .tbl th, .tbl td{text-align:left; padding:10px 14px 10px 0; border-bottom:1px solid var(--rule); vertical-align:top}

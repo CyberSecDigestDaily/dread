@@ -11,45 +11,46 @@ const onboarded = () => !!store.get(KEY_ONBOARDED);
 function firstVisit() {
   return !store.get(KEY_WELCOMED) && !acct.user && !Object.keys(state.films).length && location.pathname === "/";
 }
-/* Someone new shouldn't look at a blank page while the films load: the welcome doesn't need them, bar a few posters. */
+/* Someone new shouldn't look at a blank page while the films load, and the welcome doesn't need them, bar a few posters.
+   Its words are in index.html, and show before any of this has run. */
 function earlyWelcome() {
-  if (!firstVisit() || location.hash || store.get(KEY_ACCT)) return;
-  where.cc = hereCC();
-  document.body.dataset.view = "welcome";
-  $("boot").hidden = true;
-  $("view-welcome").hidden = false;
-  renderWelcome();
+  if (firstVisit() && !location.hash && !store.get(KEY_ACCT)) {
+    where.cc = hereCC();
+    ui.view = "welcome";
+    document.body.dataset.view = "welcome";
+    $("boot").hidden = true;
+    $("view-welcome").hidden = false;
+    renderWelcome();
+  }
+  document.documentElement.classList.remove("first");
 }
 /* A button pressed before the films are in waits for them. */
 let welPending = "";
 function welcomeGo(what) {
+  const btns = document.querySelectorAll("#welcome [data-wel]");
   if (!FILMS.length) {
+    if (welPending) return;
     welPending = what;
-    document.querySelectorAll("#welcome [data-wel]").forEach(b => { b.disabled = true; if (b.dataset.wel === what) b.textContent = "One moment…"; });
+    btns.forEach(b => { b.setAttribute("aria-disabled", "true"); if (b.dataset.wel === what) { b.dataset.was = b.textContent; b.textContent = "One moment…"; } });
     return;
   }
   welPending = "";
+  btns.forEach(b => { b.removeAttribute("aria-disabled"); if (b.dataset.was) { b.textContent = b.dataset.was; delete b.dataset.was; } });
   if (what === "start") leaveWelcome(() => startOnboarding()); else leaveWelcome(() => openAuth("start"));
 }
+/* Fill in what the page couldn't know: the date, the country, and a few films streaming there tonight. */
 function renderWelcome() {
-  const picks = FILMS.filter(f => f.cur && posterOk(f) && !f.gone && avail(f).tonight).sort((a, b) => (b._q || 0) - (a._q || 0)).slice(0, 8);
-  const app = isStandalone();
-  $("welcome").innerHTML = `<div class="wel">
-      <p class="wel-osd"><i class="rec" aria-hidden="true"></i>REC <span>${esc(new Date().toLocaleDateString(LOC(), {day: "2-digit", month: "short", year: "numeric"}).toUpperCase())}</span></p>
-      <h1>Find tonight’s horror film.</h1>
-      <p class="wel-lede">The Dread List learns your taste from what you rate, and ${where.none ? `finds the horror film you’ll like best that you haven’t seen. We don’t have streaming info for ${esc(ccName(where.cc))} yet.` : `shows you where every film streams ${esc(inPlace())} tonight: on the services you pay for, free, or to rent.`} <button type="button" class="linkish" data-set-open="services">Not ${esc(inPlace())}?</button></p>
-      <div class="btns left"><button type="button" class="btn big" data-wel="start">Start browsing</button>${acct.server === true ? `<button type="button" class="btn ghost big" data-wel="signin">${app ? "Sign in" : "I have an account"}</button>` : ""}</div>
-      <p class="hint">No ads, no tracking, no passwords.${app ? "" : " Free, and nothing to install."}</p>
-    </div>
-    <ol class="wel-steps">
-      <li><b>Rate what you’ve seen</b><span>Scores out of ten teach it your taste: folk horror over slashers, slow burns over jump scares. It shows you why it thinks you’ll like each film.</span></li>
-      <li><b>Watch tonight</b><span>Your best unseen match on ${esc((FILMS.length && andList(OWNABLE.filter(k => SVC[k] && k !== "hbos").slice(0, 3).map(k => SVC[k].n))) || "the services you pay for")}, or free, with a link to watch it. In the mood for something weird, or something gentle? Say so.</span></li>
-      <li><b>Watch together</b><span>Shared lists rank films for everyone on them, so nobody gets stuck with a film they’ll hate.</span></li>
-      <li><b>Plan a season</b><span>Fill 12 nights of Christmas, all of October, or a hundred nights to Halloween. Then keep a diary, and look back on your year.</span></li>
-    </ol>
-    ${picks.length ? `<section class="strip wel-peek"><h2>Streaming tonight</h2><p class="sub">A few hand-picked favourites, streaming ${esc(inPlace())} right now</p>
-      <ol>${picks.map(f => `<li><button type="button" data-act="openid" data-id2="${esc(f.id)}" aria-haspopup="dialog">${posterHTML(f, "", 56, 84)}<span class="st">${esc(f.t)}<small>${esc(f.y || "")}</small></span><span class="when">${esc(ownName((avail(f).own[0] || avail(f).free[0] || [""])[0]))}</span></button></li>`).join("")}</ol></section>` : ""}
-`;
+  const put = (id, t) => { if ($(id).textContent !== t) $(id).textContent = t; }, app = isStandalone(), place = inPlace();
+  put("welDate", new Date().toLocaleDateString(LOC(), {day: "2-digit", month: "short", year: "numeric"}).toUpperCase());
+  if (where.none) put("welHave", `finds the horror film you’ll like best that you haven’t seen. We don’t have streaming info for ${ccName(where.cc)} yet.`);
+  document.querySelectorAll("#welcome [data-in]").forEach(e => { if (e.textContent !== place) e.textContent = place; });
+  $("welIn").hidden = acct.server === false;
+  if (app) { put("welIn", "Sign in"); put("welHint", "No ads, no tracking, no passwords."); }
+  if (!FILMS.length) return;
+  const picks = FILMS.filter(f => f.cur && posterOk(f) && !f.gone && avail(f).tonight).sort((a, b) => quality(b) - quality(a)).slice(0, 8);
+  $("welPeek").hidden = !picks.length;
+  $("welPeek").innerHTML = picks.length ? `<h2>Streaming tonight</h2><p class="sub">A few hand-picked favourites, streaming ${esc(place)} right now</p>
+      <ol>${picks.map(f => `<li><button type="button" data-act="openid" data-id2="${esc(f.id)}" aria-haspopup="dialog">${posterHTML(f, "", 56, 84)}<span class="st">${esc(f.t)}<small>${esc(f.y || "")}</small></span><span class="when">${esc(ownName((avail(f).own[0] || avail(f).free[0] || [""])[0]))}</span></button></li>`).join("")}</ol>` : "";
 }
 function leaveWelcome(then) {
   store.set(KEY_WELCOMED, 1);
@@ -253,7 +254,7 @@ async function openShare(id) {
 function wireExtras() {
   document.addEventListener("click", async e => {
     const w = e.target.closest("[data-wel]");
-    if (w) { welcomeGo(w.dataset.wel); return; }
+    if (w) { e.preventDefault(); welcomeGo(w.dataset.wel); return; }
     const s = e.target.closest("[data-share]");
     if (s) { openShare(s.dataset.share); return; }
     const o = e.target.closest("[data-act='onboard']");

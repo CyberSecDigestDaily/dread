@@ -80,7 +80,7 @@ const ROUTES = [
   ["GET", "/api/find/:id", (env, req, ctx, p, url) => findFilm(env, req, p.id, url)],
   ["POST", "/api/find/:id", (env, req, ctx, p) => findAdded(env, req, p.id)],
   ["GET", "/api/added", (env, req) => addedFeed(env, req)],
-  ["GET", "/api/img/:size/:file", (env, req, ctx, p) => tmdbImage(env, req, ctx, p.size, p.file)]
+  ["GET", "/api/img/:size/:file", (env, req, ctx, p) => tmdbImage(env, req, ctx, p.size, p.file)]   // where posters were until December 2026
 ].map(([method, path, fn]) => {
   const names = [];
   const re = new RegExp("^" + path.replace(/:([a-z]+)/g, (m, n) => { names.push(n); return "([^/]{1,200})"; }) + "$");
@@ -123,41 +123,29 @@ Sitemap: https://dreadlist.co.uk/sitemap.xml
 /* Proves to Google that this site is ours, for Search Console. Public by design. Served here because the static files
    answer .html addresses with a redirect, which Google won't take. Removing it drops the site from Search Console. */
 const GOOGLE = "/googlefa7b9c8ca7dbe7bc.html";
+/* TMDB posters, by our own server so nobody's visit is shown to TMDB. Not under /api/, where a limit on requests per
+   second would leave gaps when someone scrolls quickly. */
+const PICTURE = /^\/i\/([a-z0-9]{2,8})\/([A-Za-z0-9_-]{6,64}\.(?:jpg|png))$/;
 const text = (body, maxAge) => new Response(body, {headers: {"Content-Type": "text/plain; charset=utf-8", "Cache-Control": `public, max-age=${maxAge}`}});
 
+/* Cloudflare adds its analytics script to any page it's allowed to change. These pages promise none, so they say it may
+   not ("no-transform"). That also stops it compressing them, so the Worker does that itself. */
+function untouched(request, res) {
+  if (!/^text\/html\b/.test(res.headers.get("Content-Type") || "")) return res;
+  const h = new Headers(res.headers), cc = h.get("Cache-Control"), etag = h.get("ETag");
+  h.set("Cache-Control", (cc ? cc + ", " : "") + "no-transform");
+  const takes = (request.cf && request.cf.clientAcceptEncoding) || request.headers.get("Accept-Encoding") || "";
+  if (res.body && !h.has("Content-Encoding") && /\bgzip\b(?!\s*;\s*q=0(\.0+)?\s*(,|$))/i.test(takes)) {
+    h.set("Content-Encoding", "gzip");
+    h.delete("Content-Length");
+    if (etag && !etag.startsWith("W/")) h.set("ETag", "W/" + etag);
+  }
+  h.append("Vary", "Accept-Encoding");
+  return new Response(res.body, {status: res.status, statusText: res.statusText, headers: h});
+}
+
 export default {
-  async fetch(request, env, ctx) {
-    const url = new URL(request.url);
-    const canonical = new URL(allowedOrigins(env)[0] || url.origin);
-    // HTTPS only on the real domain (HSTS takes over after the first visit).
-    if (url.protocol === "http:" && url.hostname.endsWith(canonical.hostname) && canonical.protocol === "https:") {
-      return withHeaders(Response.redirect(canonical.origin + url.pathname + url.search, 301), "api");
-    }
-    // One canonical address: www (and any other alias of the domain) redirects to it, so passkeys, the session cookie
-    // and browser storage all live on a single origin.
-    if (url.hostname !== canonical.hostname && url.hostname.endsWith("." + canonical.hostname)) {
-      return withHeaders(Response.redirect(canonical.origin + url.pathname + url.search, 301), "api");
-    }
-    if (url.pathname === "/.well-known/security.txt") return withHeaders(text(SECURITY_TXT, 86400), "api");
-    if (url.pathname === "/robots.txt") return withHeaders(text(ROBOTS_TXT, 86400), "api");
-    if (url.pathname === GOOGLE) return withHeaders(new Response("google-site-verification: " + GOOGLE.slice(1), {headers: {"Content-Type": "text/html; charset=utf-8", "X-Robots-Tag": "noindex"}}), "api");
-    const links = url.pathname.startsWith("/.well-known/") ? appLinks(env, url.pathname) : null;
-    if (links) return withHeaders(links, "api");
-    if (url.pathname.startsWith("/film/")) return filmPage(env, request, url);
-    if (url.pathname.startsWith("/l/")) {
-      try { await ensureSchema(env); return await listPage(env, request, url) || await notFound(env, url); } catch (e) { return withHeaders(errorResponse(e), "page"); }
-    }
-    if (url.pathname.startsWith("/api/")) {
-      let res;
-      try { res = url.pathname.startsWith("/api/build/") ? await build(env, request, ctx, url) : await api(request, env, ctx, url); } catch (e) { res = errorResponse(e); }
-      return withHeaders(res, "api");
-    }
-    // Profile pages are the app itself; the page reads the name from the path.
-    if (url.pathname === "/" || /^\/u\/[A-Za-z0-9_-]{1,40}\/?$/.test(url.pathname)) return appPage(env, request, url);
-    const res = await env.ASSETS.fetch(request);
-    if (res.status === 404 && /\btext\/html\b/.test(request.headers.get("Accept") || "")) return notFound(env, url);
-    return (res.headers.get("Content-Type") || "").startsWith("text/html") ? withHeaders(res, "page") : res;
-  },
+  async fetch(request, env, ctx) { return untouched(request, await answer(request, env, ctx)); },
 
   async scheduled(event, env, ctx) {
     // Every hour: alerts for wherever it's teatime. Once a night: the tidy-up.
@@ -165,3 +153,42 @@ export default {
     if (new Date(event.scheduledTime).getUTCHours() === 3) ctx.waitUntil(cleanup(env));
   }
 };
+
+async function answer(request, env, ctx) {
+  const url = new URL(request.url);
+  const canonical = new URL(allowedOrigins(env)[0] || url.origin);
+  // HTTPS only on the real domain (HSTS takes over after the first visit).
+  if (url.protocol === "http:" && url.hostname.endsWith(canonical.hostname) && canonical.protocol === "https:") {
+    return withHeaders(Response.redirect(canonical.origin + url.pathname + url.search, 301), "api");
+  }
+  // One canonical address: www (and any other alias of the domain) redirects to it, so passkeys, the session cookie
+  // and browser storage all live on a single origin.
+  if (url.hostname !== canonical.hostname && url.hostname.endsWith("." + canonical.hostname)) {
+    return withHeaders(Response.redirect(canonical.origin + url.pathname + url.search, 301), "api");
+  }
+  if (url.pathname === "/.well-known/security.txt") return withHeaders(text(SECURITY_TXT, 86400), "api");
+  if (url.pathname === "/robots.txt") return withHeaders(text(ROBOTS_TXT, 86400), "api");
+  if (url.pathname === GOOGLE) return withHeaders(new Response("google-site-verification: " + GOOGLE.slice(1), {headers: {"Content-Type": "text/html; charset=utf-8", "X-Robots-Tag": "noindex"}}), "api");
+  const links = url.pathname.startsWith("/.well-known/") ? appLinks(env, url.pathname) : null;
+  if (links) return withHeaders(links, "api");
+  const pic = (request.method === "GET" || request.method === "HEAD") && PICTURE.exec(url.pathname);
+  if (pic) {
+    let res;
+    try { res = await tmdbImage(env, request, ctx, pic[1], pic[2]); } catch (e) { res = errorResponse(e); }
+    return withHeaders(res, "api");
+  }
+  if (url.pathname.startsWith("/film/")) return filmPage(env, request, url);
+  if (url.pathname.startsWith("/l/")) {
+    try { await ensureSchema(env); return await listPage(env, request, url) || await notFound(env, url); } catch (e) { return withHeaders(errorResponse(e), "page"); }
+  }
+  if (url.pathname.startsWith("/api/")) {
+    let res;
+    try { res = url.pathname.startsWith("/api/build/") ? await build(env, request, ctx, url) : await api(request, env, ctx, url); } catch (e) { res = errorResponse(e); }
+    return withHeaders(res, "api");
+  }
+  // Profile pages are the app itself; the page reads the name from the path.
+  if (url.pathname === "/" || /^\/u\/[A-Za-z0-9_-]{1,40}\/?$/.test(url.pathname)) return appPage(env, request, url);
+  const res = await env.ASSETS.fetch(request);
+  if (res.status === 404 && /\btext\/html\b/.test(request.headers.get("Accept") || "")) return notFound(env, url);
+  return (res.headers.get("Content-Type") || "").startsWith("text/html") ? withHeaders(res, "page") : res;
+}

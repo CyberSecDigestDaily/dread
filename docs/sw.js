@@ -1,6 +1,6 @@
 /* Dread List service worker: keeps the app working without a connection. The network always comes first, so nobody
    gets a stale version; the last good copy is only used when the network fails. Posters keep a small cache of their
-   own. Accounts, sync and anything else under /api/ are never stored (except film posters). */
+   own. Accounts, sync and anything else under /api/ are never stored. */
 const CACHE = "dread-v5", POSTERS = "dread-posters-v1", MAX_POSTERS = 500;
 const SHELL = ["/", "/style.css", "/app.js", "/where.js", "/fear.js", "/account.js", "/together.js", "/find.js", "/browse.js", "/extras.js", "/import.js", "/plan.js", "/diary.js", "/alerts.js",
   "/favicon.svg", "/manifest.webmanifest", "/fonts/vt323-latin-400-normal.woff2", "/fonts/ibm-plex-sans-latin-400-normal.woff2",
@@ -63,7 +63,7 @@ async function posterFirst(request) {
 self.addEventListener("fetch", e => {
   const r = e.request, url = new URL(r.url);
   if (r.method !== "GET" || url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith("/p/") || url.pathname.startsWith("/api/img/")) { e.respondWith(posterFirst(r)); return; }
+  if (url.pathname.startsWith("/p/") || url.pathname.startsWith("/i/")) { e.respondWith(posterFirst(r)); return; }
   if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/.well-known/")) return;
   // The app itself, including profile pages, which are the app at another address.
   if (r.mode === "navigate") {

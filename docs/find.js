@@ -65,7 +65,7 @@ function renderFindResults() {
   if (!fnd.res.length) { box.innerHTML = `<p class="empty">TMDB has nothing called “${esc(fnd.q)}”. Check the spelling, or try the original title.</p>`; return; }
   box.innerHTML = `<ul class="fres">${fnd.res.map(r => {
     const have = inPool(r), e = have ? eff(have.id) : EMPTY;
-    const poster = r.tp ? `<img src="/api/img/w92${esc(r.tp)}" alt="" width="46" height="69" loading="lazy" decoding="async">` : `<span class="blank" aria-hidden="true">?</span>`;
+    const poster = r.tp ? `<img src="/i/w92${esc(r.tp)}" alt="" width="46" height="69" loading="lazy" decoding="async">` : `<span class="blank" aria-hidden="true">?</span>`;
     const state = have ? (e.s ? `<span class="badge">You rated it ${e.s}/10</span>` : e.w ? `<span class="badge">On your watchlist</span>` : `<span class="badge new">In the Dread List</span>`)
       : r.h ? "" : `<span class="badge">Not listed as horror</span>`;
     const btns = have ? `<button type="button" class="act" data-fa="open" data-id="${esc(have.id)}">Open</button>`
@@ -88,7 +88,7 @@ async function addFromTmdb(tm, how, btn) {
       f = Object.assign({}, film, {added: 1});
       delete f.h;
       placeFilm(f);
-      FILMS.push(f); BY.set(f.id, f); FEAT.set(f.id, features(f)); scoreFilm(f); buildDirs();
+      FILMS.push(f); BY.set(f.id, f); scoreFilm(f);
     }
     if ((fresh || f.added) && !f.nh) api("POST", "/api/find/" + encodeURIComponent(tm), {}).catch(() => { /* counting is best effort */ });
     hideDlg($("findDlg"));

@@ -31,11 +31,11 @@ const inMood = f => !ui.mood || moodFit(f, ui.mood) > 0;
 const byMood = (a, b) => (b._T + 0.25 * moodFit(b, ui.mood)) - (a._T + 0.25 * moodFit(a, ui.mood));
 
 function renderMoods() {
-  const box = $("moods"), was = box.querySelector(".moods"), x = was ? was.scrollLeft : 0;
+  const box = $("moods");
+  if (box.firstChild) { box.querySelectorAll(".mood").forEach(b => b.setAttribute("aria-pressed", b.dataset.key === ui.mood)); return; }
   box.innerHTML = `<h2 id="mood-h">In the mood for</h2><div class="moods" role="group" aria-labelledby="mood-h">
       <button type="button" class="mood" data-act="mood" data-key="" aria-pressed="${!ui.mood}">Anything</button>${MOODS.map(([k, l]) =>
       `<button type="button" class="mood" data-act="mood" data-key="${k}" aria-pressed="${ui.mood === k}">${esc(l)}</button>`).join("")}</div>`;
-  box.querySelector(".moods").scrollLeft = x;
 }
 function setMood(k) {
   ui.mood = ui.mood === k ? "" : k;
@@ -49,14 +49,14 @@ function setMood(k) {
 const dialRow = (label, v, extra) => `<li><span class="lbl">${esc(label)}</span><span class="trk" aria-hidden="true"><i class="w${Math.round(v)}"></i></span><span class="v">${extra || Math.round(v)}</span></li>`;
 function fearHTML(f) {
   if (!hasDials(f)) return "";
-  return `<h4>Fear profile</h4><ul class="dials">${DIALS.map(([k, l]) => dialRow(l, dial(f, k))).join("")}</ul>
+  return `<h3>Fear profile</h3><ul class="dials">${DIALS.map(([k, l]) => dialRow(l, dial(f, k))).join("")}</ul>
     <p class="hint">Out of 9. Worked out from its tags, keywords, certificate and length, so treat it as a guide.</p>`;
 }
 /* What some people would want to know first. */
 function notesHTML(f) {
   const xs = (f.fl || []).map(x => (FLAGS[x] || x).toLowerCase());
   const dog = `<a href="https://www.doesthedogdie.com/search?q=${encodeURIComponent(f.t)}" target="_blank" rel="noopener noreferrer">Does the Dog Die</a>`;
-  return `<h4>Worth knowing first</h4><p>${xs.length ? `Contains ${esc(andList(xs))}. ${dog} goes into detail.` : `We don’t have content notes for this one. If something would spoil your night, check ${dog} first.`}</p>
+  return `<h3>Worth knowing first</h3><p>${xs.length ? `Contains ${esc(andList(xs))}. ${dog} goes into detail.` : `We don’t have content notes for this one. If something would spoil your night, check ${dog} first.`}</p>
     ${xs.length ? `<p class="hint">From our own notes and TMDB’s keywords, so there may be more. Hide films with any of these in <button type="button" class="linkish" data-set-open="content">Settings</button>.</p>` : ""}`;
 }
 /* Your own profile, for Taste: the dials of the films you scored 7 or more, against the average film here. */

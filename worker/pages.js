@@ -58,7 +58,8 @@ const isPage = res => res.status === 200 && (res.headers.get("Content-Type") || 
 export async function appPage(env, request, url) {
   const cc = countryOf(env, request);
   const res = await asset(env, url, "/");
-  const out = withHeaders(cc && isPage(res) ? new HTMLRewriter().on("html", {element(el) { el.setAttribute("data-cc", cc); }}).transform(res) : res, "page");
+  const out = withHeaders(cc && isPage(res) ? new HTMLRewriter().on("html", {element(el) { el.setAttribute("data-cc", cc); }})
+    .on("#welcome [data-in]", {element(el) { el.setInnerContent("in " + countryName(cc)); }}).transform(res) : res, "page");
   out.headers.delete("ETag");
   out.headers.set("Cache-Control", "private, no-cache");
   return out;

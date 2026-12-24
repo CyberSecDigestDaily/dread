@@ -25,8 +25,7 @@ const noInfo = () => !!cfg.any || where.none;
 
 const THE = {US: "the US", GB: "the UK", NL: "the Netherlands", PH: "the Philippines", AE: "the UAE", DO: "the Dominican Republic", BS: "the Bahamas",
   TC: "the Turks and Caicos Islands", CD: "the DR Congo", GM: "the Gambia", MV: "the Maldives", SC: "the Seychelles", CF: "the Central African Republic"};
-const CC_NAMES = (() => { try { return new Intl.DisplayNames(["en-GB"], {type: "region"}); } catch (e) { return null; } })();
-const ccName = cc => { try { return (CC_NAMES && CC_NAMES.of(cc)) || cc; } catch (e) { return cc; } };
+const ccName = cc => { try { return nameOf("region", cc) || cc; } catch (e) { return cc; } };
 const inPlace = () => "in " + (THE[where.cc] || ccName(where.cc));
 /* Dates the way the country writes them: 31 Oct in the UK, Oct 31 in the US. */
 const LOCALES = {US: "en-US", CA: "en-CA", AU: "en-AU", NZ: "en-NZ", IE: "en-IE", IN: "en-IN", ZA: "en-ZA", PH: "en-PH", SG: "en-SG"};
@@ -43,6 +42,27 @@ async function loadPlace(cc) {
   if (cc === HOME) return {cc, films: await getJSON("/data.json"), data: null};
   const [films, data] = await Promise.all([orNull(getJSON("/pool.json")), orNull(getJSON(`/where/${cc}.json`))]);
   return {cc, films: films || await getJSON("/data.json"), data};
+}
+/* The last copy this browser kept of a country's films (sw.js), to open on at once while today's comes down. Not if it's
+   more than three days old: too much will have moved. */
+async function keptPlace(cc) {
+  try {
+    const get = async path => { const r = await caches.match(path); return r ? r.json() : null; };
+    const [films, data] = await Promise.all(cc === HOME ? [get("/data.json")] : [get("/pool.json"), get(`/where/${cc}.json`)]);
+    return films && (cc === HOME || data) && Date.now() - new Date(films.checked) < 3 * 864e5 ? {cc, films, data: data || null} : null;
+  } catch (e) { return null; }   // no cache in this browser, or not allowed one
+}
+/* Today's films have arrived while the page was showing the last copy. */
+async function freshen(today) {
+  let p;
+  try { p = await today; } catch (e) { return; }   // offline: the last copy will do
+  if (p.cc !== where.cc || where.busy || +new Date(p.films.checked) === +DATA_CHECKED) return;
+  setPlace(p);
+  prepare(p.films);
+  if (ALIAS.size && migrateAliases()) adoptGone();
+  addMore();
+  showSource();
+  joinIn(true);
 }
 /* Switch the page to a country: its services, then each film's offers there (placeFilm, as prepare() goes round). */
 function setPlace(p) {
@@ -78,19 +98,28 @@ function placeFilm(f) {
 /* What can wait until the page is up and idle: direct addresses, the deep cuts (the UK also needs its file for them),
    then their synopses. Any of them may not be built yet, or fail offline: the page does fine without. */
 function loadMore() { return where.loading = where.loading || fetchMore(); }
+/* When: once the page has settled, and not while someone new is reading the welcome. Straight away if your plan needs
+   them; never by itself on a connection set to save data. */
+function moreLater() {
+  if (where.loading || !FILMS.length || ui.view === "welcome") return;
+  if ((cfg.plan || []).some(([, id]) => !BY.has(id) && !ALIAS.has(id))) loadMore();
+  else if (!(navigator.connection && navigator.connection.saveData)) whenIdle(() => loadMore(), 4000);
+}
 async function fetchMore() {
   const quietly = p => p.catch(() => null);
-  const links = quietly(getJSON("/links.json"));
-  if (!isHome()) { where.links = await links; if (where.links) joinIn(); }
-  const [more, uk] = await Promise.all([quietly(getJSON("/more.json")), isHome() ? quietly(getJSON("/where/GB.json")) : null]);
-  where.links = where.links || await links;
-  if (!more) return;
+  const [links, more, uk] = await Promise.all([quietly(getJSON("/links.json")), quietly(getJSON("/more.json")), isHome() ? quietly(getJSON("/where/GB.json")) : null]);
+  where.links = links || where.links;
+  if (!more) { if (links) joinIn(); return; }
   where.more = more; where.ukMore = uk || where.ukMore;
-  if (addMore()) joinIn();
+  const n = addMore();
+  await breathe();
+  if (n) joinIn(true);
   where.lines = await quietly(getJSON("/lines.json"));
   if (!where.lines) return;
-  for (const f of FILMS) if (!f.d && where.lines[f.id]) f.d = where.lines[f.id];
-  joinIn();
+  let shown = false;   // only worth a redraw if one of them is on the page
+  const page = new Set([...document.querySelectorAll("main .view:not([hidden]) [data-id]")].map(e => e.dataset.id).concat(ui.film || []));
+  for (const f of FILMS) if (!f.d && where.lines[f.id]) { f.d = where.lines[f.id]; shown = shown || page.has(f.id); }
+  if (shown) joinIn();
 }
 function addMore() {
   if (!where.more) return 0;
@@ -105,11 +134,10 @@ function addMore() {
     placeFilm(f);
     if (!f.o) f.o = [];
     if (!cur) { FILMS.push(f); BY.set(f.id, f); }
-    FEAT.set(f.id, features(f));
+    FEAT.delete(f.id);
     n++;
   }
-  for (const m of where.more.films) linkSimilar(BY.get(m.id));
-  buildDirs();
+  NEIGH = null; DIRS = null;
   return n;
 }
 /* Move the page to another country, after a change in Settings or when an account's choice arrives from elsewhere. */
