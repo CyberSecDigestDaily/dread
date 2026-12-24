@@ -2,8 +2,8 @@
 // Each "device" keeps its own cookie jar; passkeys are software authenticators making real signatures.
 import {SoftAuthenticator, b64url} from "./softauthn.mjs";
 import {execFileSync} from "node:child_process";
-import {mkdirSync, writeFileSync} from "node:fs";
-import {generateKeyPairSync, sign} from "node:crypto";
+import {mkdirSync, readFileSync, writeFileSync} from "node:fs";
+import {createHash, generateKeyPairSync, sign} from "node:crypto";
 
 const BASE = process.argv[2] || "http://localhost:8787";
 const ORIGIN = BASE;
@@ -509,9 +509,11 @@ const uniq = Math.random().toString(36).slice(2, 7);
     const a501 = r2.data.films.find(f => f.tm === 501), a888 = r2.data.films.find(f => f.tm === 888);
     ok(a501 && a501.n === 2 && a501.h === 1 && a501.f.o.length === 3 && a888 && a888.h === 0, "the rebuild's feed lists added films with counts", r2.data);
     ok(!JSON.stringify(r2.data).includes(H.don) && !JSON.stringify(r2.data).includes(H.pho), "and never who added them");
-    const img = await fetch(BASE + "/api/img/w154/abcdefStarfish.jpg");
+    const img = await fetch(BASE + "/i/w154/abcdefStarfish.jpg");
     ok(img.status === 200 && img.headers.get("content-type") === "image/jpeg" && img.headers.get("cross-origin-resource-policy") === "same-origin" && /max-age=2592000/.test(img.headers.get("cache-control") || ""), "posters come through our own origin, cached", Object.fromEntries(img.headers));
-    ok((await fetch(BASE + "/api/img/w9999/abcdefStarfish.jpg")).status === 404 && (await fetch(BASE + "/api/img/w154/..%2F..%2Fsecret.jpg")).status === 404 && (await fetch(BASE + "/api/img/w154/abcdef.gif")).status === 404, "only TMDB poster paths of a fixed shape");
+    for (const at of ["/i/", "/api/img/"])
+      ok((await fetch(BASE + at + "w9999/abcdefStarfish.jpg")).status === 404 && (await fetch(BASE + at + "w154/..%2F..%2Fsecret.jpg")).status === 404 && (await fetch(BASE + at + "w154/abcdef.gif")).status === 404, `only TMDB poster paths of a fixed shape, at ${at}`);
+    ok((await fetch(BASE + "/api/img/w154/abcdefStarfish.jpg")).status === 200, "and the old address still works");
     // A film added from TMDB syncs with its TMDB id, poster and services; anything else in it is dropped.
     const T = new Date().toISOString();
     r2 = await pho.post("/api/state", {since: 0, films: {"tmdb-501": {t: T, w: 1, f: Object.assign({}, film, {o: [["sh", "https://evil.example/", "2030-01-01"], ["<script>", "", null], ["ch:Arrow Video", "", null]], tp: "/../x.jpg", h: 1, x: "junk"})}}});
@@ -558,6 +560,15 @@ const uniq = Math.random().toString(36).slice(2, 7);
   section("Page");
   const page = await fetch(BASE + "/u/" + H.pho);
   ok(page.status === 200 && /Content-Security-Policy/i.test([...page.headers.keys()].join(" ")) && (await page.text()).includes("<title>"), "profile URLs serve the app with a CSP");
+  {
+    const at = (cc, enc) => fetch(BASE + "/", {headers: {"X-Test-Country": cc, "Accept-Encoding": enc}}), us = await at("US", "gzip, br"), html = await us.text();
+    const inline = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]), print = "'sha256-" + createHash("sha256").update(inline[0] || "").digest("base64") + "'";
+    const meta = (/http-equiv="Content-Security-Policy" content="([^"]*)"/.exec(html) || [])[1] || "";
+    ok(inline.length === 1 && [us.headers.get("content-security-policy"), meta, readFileSync(new URL("../docs/_headers", import.meta.url), "utf8")].every(p => p.includes(print)), "the one inline script is allowed by its fingerprint, everywhere", print);
+    ok(/no-transform/.test(us.headers.get("cache-control")) && us.headers.get("content-encoding") === "gzip", "pages can't have anything added on the way, and arrive compressed", [us.headers.get("cache-control"), us.headers.get("content-encoding")]);
+    const plain = await at("GB", "identity");
+    ok(!plain.headers.get("content-encoding") && (await plain.text()).includes("every film streams <span data-in>in the UK</span> tonight") && html.includes("every film streams <span data-in>in the US</span> tonight"), "the welcome names the country it's opened in");
+  }
 
   section("Pages search engines can find");
   {

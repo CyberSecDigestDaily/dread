@@ -42,6 +42,16 @@ async def wait_toast(page, pattern, timeout=8000):
     await page.wait_for_function("re => { const t = document.getElementById('toastText'); return t && new RegExp(re).test(t.textContent) && !document.getElementById('toast').hidden; }", arg=pattern, timeout=timeout)
 
 
+async def until(page, js, arg=None, timeout=8000):
+    """Wait for an answer that comes as a promise. (Playwright's wait_for_function takes any promise as a yes.)"""
+    end = time.time() + timeout / 1000
+    while time.time() < end:
+        if await page.evaluate(js, arg):
+            return True
+        await page.wait_for_timeout(100)
+    return False
+
+
 async def first_rows(page, n=2):
     return await page.eval_on_selector_all("#listFor .film", f"els => els.slice(0, {n}).map(e => e.dataset.id)")
 
@@ -126,6 +136,44 @@ async def main():
         gate.set()
         await sp.wait_for_selector("#xDlg[open] [data-ob-svc]")
         check(sp.url.endswith("/#for"), "then carries on by itself")
+
+        bare = await person(browser, "bare", mobile=True)
+        bp = bare["page"]
+        await bp.route("**/*.js", lambda r: r.abort())
+        await bp.goto(BASE + "/")
+        check(await bp.locator("#welcome h1").is_visible() and "in the UK" in await bp.locator(".wel-lede").inner_text() and not await bp.locator("#boot").is_visible(), "a first visit sees the welcome before any script has loaded")
+        await bp.goto(BASE + "/#for")
+        await bp.reload()
+        check(not await bp.locator("#welcome").is_visible(), "but not at another address")
+        await bp.evaluate("localStorage.setItem('dread.welcomed.v1', '1')")
+        await bp.goto(BASE + "/about")
+        await bp.goto(BASE + "/")
+        check(not await bp.locator("#welcome").is_visible(), "nor on a second visit")
+
+        again = await person(browser, "again")
+        gp = again["page"]
+        await gp.goto(BASE + "/about")
+        await gp.evaluate("localStorage.setItem('dread.welcomed.v1', '1'); localStorage.setItem('dread.onboarded.v1', '1')")
+        await gp.goto(BASE + "/")
+        await gp.wait_for_selector("#listFor .film")
+        await gp.evaluate("navigator.serviceWorker.ready.then(() => 1)")
+        check(await until(gp, "() => caches.match('/data.json').then(r => !!r)", timeout=15000), "the film data is kept in the browser")
+        gate2, dropped = asyncio.Event(), await gp.evaluate("forYouList().list[0].id")
+
+        async def newer(route):
+            await gate2.wait()
+            r = await route.fetch()
+            d = await r.json()
+            d["checked"] = "2026-12-31T06:00:00Z"
+            d["films"] = [f for f in d["films"] if f["id"] != dropped]
+            await route.fulfill(response=r, json=d)
+        await again["ctx"].route("**/data.json", newer)
+        await gp.reload()
+        await gp.wait_for_selector("#listFor .film", timeout=5000)
+        check(await gp.evaluate("id => BY.has(id)", dropped), "a second visit opens on the last copy while today's is still coming")
+        gate2.set()
+        await gp.wait_for_function("id => !BY.has(id) && FILMS.length > 500", arg=dropped, timeout=10000)
+        check(await gp.locator(f'#listFor .film[data-id="{dropped}"]').count() == 0 and await gp.locator("#listFor .film").count() >= 40, "then changes to today's by itself")
 
         don = await person(browser, "don")
         pg = don["page"]
@@ -347,7 +395,7 @@ async def main():
         print("\nOffline")
         await up.evaluate("navigator.serviceWorker.ready.then(() => 1)")
         await up.wait_for_function("() => navigator.serviceWorker.controller")
-        await up.wait_for_function("() => caches.open('dread-v1').then(c => c.match('/data.json')).then(r => !!r)", timeout=15000)
+        await until(up, "() => caches.match('/data.json').then(r => !!r)", timeout=15000)
         await pub["ctx"].set_offline(True)
         await up.goto(BASE + "/#want")
         await up.reload()
@@ -478,8 +526,7 @@ async def main():
         row = pg.locator(f'#listFor .film[data-id="{ids2[0]}"]')
         await row.locator('[data-act="seen"]').click()
         await row.locator('[data-act="rate"][data-rate="10"]').click()
-        await pg.wait_for_function("id => fetch('/api/state?since=0').then(r => r.json()).then(s => s.films[id] && s.films[id].s === 10)", arg=ids2[0], timeout=8000)
-        check(True, "a new rating reaches the server")
+        check(await until(pg, "id => fetch('/api/state?since=0').then(r => r.json()).then(s => !!s.films[id] && s.films[id].s === 10)", ids2[0]), "a new rating reaches the server")
 
         print("\nSettings and account")
         await pg.click("#openSettings")
@@ -531,11 +578,10 @@ async def main():
         got = json.loads(urllib.request.urlopen("http://localhost:8790/push/e2e" + UNIQ).read())
         check(len(got) == 1, "and one can be sent to try it")
         await pg.uncheck('[data-alert="arriving"]')
-        await pg.wait_for_function("() => fetch('/api/alerts').then(r => r.json()).then(r => r.on.arriving === 0 && r.on.leaving === 1)")
+        check(await until(pg, "() => fetch('/api/alerts').then(r => r.json()).then(r => r.on.arriving === 0 && r.on.leaving === 1)"), "and turning one of the three off is saved")
         await shot(don, "05c-settings-alerts")
         await pg.uncheck("#alOn")
-        await pg.wait_for_function("() => fetch('/api/alerts').then(r => r.json()).then(r => r.devices.length === 0)")
-        check(True, "switching them off forgets the device")
+        check(await until(pg, "() => fetch('/api/alerts').then(r => r.json()).then(r => r.devices.length === 0)"), "switching them off forgets the device")
         await pg.click("#closeSettings")
 
         print("\nSign in another device with the code")
@@ -727,8 +773,7 @@ async def main():
         check(await pp.locator("#mylists .film").count() == 3 and "can watch tonight" in await pp.locator("#mylists .sub").first.inner_text(), "which opens in the app with your matches")
         await pp.click('[data-ml="copy"]')
         await pp.wait_for_selector("#mlAdd")
-        await pp.wait_for_function("() => fetch('/api/mylists').then(r => r.json()).then(r => r.lists.length === 1 && r.lists[0].name === 'Top three' && !r.lists[0].public)", timeout=8000)
-        check(True, "and can be copied, privately")
+        check(await until(pp, "() => fetch('/api/mylists').then(r => r.json()).then(r => r.lists.length === 1 && r.lists[0].name === 'Top three' && !r.lists[0].public)"), "and can be copied, privately")
         await pp.goto(BASE + "/#together/" + invite.split("=")[1].split(".")[0])
         await pp.wait_for_selector('#together [data-tg="add"]')
         for _ in range(2):
@@ -757,11 +802,10 @@ async def main():
         await pp.wait_for_selector("#filmDlg[open] .fs-head h2")
         check("Obscure Midnight Tape" in await pp.locator("#fdBody h2").inner_text(), "adding opens the film")
         poster = await pp.locator("#fdBody .fs-pst").get_attribute("src")
-        check(poster and poster.startswith("/api/img/w342/"), "with its poster through our own server", poster)
+        check(poster and poster.startswith("/i/w342/"), "with its poster through our own server", poster)
         check("Netflix" in await pp.locator("#fdBody .offers").inner_text(), "and the UK services TMDB lists")
         await pp.click("#closeFilm")
-        await pp.wait_for_function("() => fetch('/api/state?since=0').then(r => r.json()).then(s => s.films['tmdb-777'] && s.films['tmdb-777'].w === 1 && s.films['tmdb-777'].f.tm === 777)", timeout=8000)
-        check(True, "it's on the watchlist and synced")
+        check(await until(pp, "() => fetch('/api/state?since=0').then(r => r.json()).then(s => !!s.films['tmdb-777'] && s.films['tmdb-777'].w === 1 && s.films['tmdb-777'].f.tm === 777)"), "it's on the watchlist and synced")
         added = await pp.evaluate("fetch('/api/added').then(r => r.json())")
         check(any(f["tm"] == 777 for f in added["films"]), "the nightly rebuild will see it", added)
         await pp.reload()

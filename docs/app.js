@@ -71,7 +71,11 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const nowISO = () => new Date().toISOString();
 const todayISO = () => new Date().toISOString().slice(0, 10);
 const daysUntil = iso => Math.round((new Date(iso + "T12:00:00Z") - new Date(todayISO() + "T12:00:00Z")) / 864e5);
-const shortDate = iso => new Date(iso + "T12:00:00Z").toLocaleDateString(LOC(), {day: "numeric", month: "short"});
+let shortFmt = null, shortLoc = "";   // making one is slow, and lists of films ask for dozens of dates
+function shortDate(iso) {
+  if (shortLoc !== LOC()) { shortLoc = LOC(); shortFmt = new Intl.DateTimeFormat(shortLoc, {day: "numeric", month: "short"}); }
+  return shortFmt.format(new Date(iso + "T12:00:00Z"));
+}
 const runtime = m => m ? (m >= 60 ? `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m` : `${m}m`) : "";
 const store = {
   get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } },
@@ -110,10 +114,15 @@ function svcLabelHTML(k, withPrice) {
 /* Case- and accent-insensitive text for search: "Fréwaka" matches "frewaka". */
 const fold = s => String(s == null ? "" : s).normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase();
 const foldKey = s => fold(s).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-const LANG_NAMES = (() => { try { return new Intl.DisplayNames(["en-GB"], {type: "language"}); } catch (e) { return null; } })();
+/* Names of languages and countries, from the browser. Loaded when first asked: it takes a phone a moment. */
+const names = {};
+function nameOf(type, code) {
+  if (!(type in names)) { try { names[type] = new Intl.DisplayNames(["en-GB"], {type}); } catch (e) { names[type] = null; } }
+  return names[type] && names[type].of(code);
+}
 function langName(code) {
   if (!code || code === "xx") return "Not English";
-  try { const n = LANG_NAMES && LANG_NAMES.of(code); if (n && n.toLowerCase() !== code) return n; } catch (e) { /* unknown code */ }
+  try { const n = nameOf("language", code); if (n && n.toLowerCase() !== code) return n; } catch (e) { /* unknown code */ }
   return code.toUpperCase();
 }
 /* "A", "A and B", "A, B and C". */
@@ -140,9 +149,9 @@ async function shareLink(data) {
 }
 
 /* ---------- State ---------- */
-let FILMS = [], BY = new Map(), SEED = new Map(), NEIGH = new Map(), FEAT = new Map(), ALIAS = new Map(), DATA_CHECKED = null;
+let FILMS = [], BY = new Map(), SEED = new Map(), NEIGH = null, FEAT = new Map(), ALIAS = new Map(), DATA_CHECKED = null;
 let state = normState(store.get(KEY_STATE));
-let M = {aff: new Map(), cnt: new Map(), signals: 0};
+let M = {aff: new Map(), cnt: new Map(), signals: 0, pull: new Map()};
 /* Filters shared by For you and the Watchlist: q search, svc services (any of), dir director, tag feature, gore, len,
    sort. loose shows every search match whatever the filters. rf, rq and rsort belong to Rated. film is the film whose
    details are open; sheet is the open filter sheet. */
@@ -253,19 +262,27 @@ function prepare(data) {
   ALIAS = new Map();
   FILMS.forEach(f => (f.al || []).forEach(a => { if (typeof a === "string" && !BY.has(a)) ALIAS.set(a, f.id); }));
   SEED = new Map(FILMS.filter(f => toScore(f.seed)).map(f => [f.id, toScore(f.seed)]));
-  NEIGH = new Map();
-  FILMS.forEach(linkSimilar);
+  NEIGH = null; FEAT = new Map(); scored = false;
   FILMS.forEach(placeFilm);
-  FEAT = new Map(FILMS.map(f => [f.id, features(f)]));
   DATA_CHECKED = data.checked ? new Date(data.checked) : null;
   topUpSnaps();
   adoptGone();
-  buildDirs();
 }
-/* Similar films point both ways: if one lists the other, each is a neighbour of the other. */
-function linkSimilar(f) {
-  const link = (a, b) => { if (!BY.has(a) || !BY.has(b) || a === b) return; if (!NEIGH.has(a)) NEIGH.set(a, new Set()); NEIGH.get(a).add(b); };
-  if (f) (f.sim || []).forEach(j => { link(f.id, j); link(j, f.id); });
+/* Similar films point both ways: if one lists the other, each is a neighbour of the other. Worked out when first asked. */
+const NONE = [];
+function near(id) {
+  if (!NEIGH) {
+    NEIGH = new Map();
+    const link = (a, b) => { if (!BY.has(a) || !BY.has(b) || a === b) return; if (!NEIGH.has(a)) NEIGH.set(a, new Set()); NEIGH.get(a).add(b); };
+    FILMS.forEach(f => (f.sim || []).forEach(j => { link(f.id, j); link(j, f.id); }));
+  }
+  return NEIGH.get(id) || NONE;
+}
+/* A film's features, worked out the first time they're needed. */
+function featsOf(id) {
+  let x = FEAT.get(id);
+  if (!x && BY.has(id)) FEAT.set(id, x = features(BY.get(id)));
+  return x;
 }
 /* Move entries filed under an alias to the film's real id (newest change wins, as in sync). */
 function migrateAliases() {
@@ -284,11 +301,15 @@ function migrateAliases() {
   return moved.length / 2;
 }
 /* Every director in the pool, most films first, for search suggestions. */
-let DIRS = [];
-function buildDirs() {
-  const n = new Map();
-  FILMS.forEach(f => (f.dir || []).forEach(d => n.set(d, (n.get(d) || 0) + 1)));
-  DIRS = [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+let DIRS = null;
+function dirs() {
+  if (!DIRS || DIRS.n !== FILMS.length) {
+    const n = new Map();
+    FILMS.forEach(f => (f.dir || []).forEach(d => n.set(d, (n.get(d) || 0) + 1)));
+    DIRS = [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    DIRS.n = FILMS.length;
+  }
+  return DIRS;
 }
 /* Films you rated, wanted or passed that are no longer in today's pool come back from the copy saved with the rating.
    Films added from TMDB come back the same way, with the services TMDB listed, until the nightly rebuild has them. */
@@ -301,7 +322,6 @@ function adoptGone() {
     if (!f.tm) { f.gone = 1; f.o = []; } else { f.added = 1; f.o = Array.isArray(f.o) ? f.o : []; placeFilm(f); }
     FILMS.push(f);
     BY.set(id, f);
-    FEAT.set(id, features(f));
     added++;
   }
   return added;
@@ -378,7 +398,24 @@ function learnFrom(items) {
   return {aff, cnt, signals};
 }
 function learn() {
-  M = learnFrom(FILMS.filter(f => !f.nh).map(f => [FEAT.get(f.id), sig(eff(f.id))]));
+  const strong = new Map(), items = [];
+  for (const f of FILMS) {
+    const s = sig(eff(f.id));
+    if (s == null) continue;
+    if (!f.nh) items.push([featsOf(f.id), s]);
+    if (Math.abs(s) >= STRONG) strong.set(f.id, s);
+  }
+  M = learnFrom(items);
+  // Who each strong opinion of yours pulls on: the films it lists as similar, and the ones that list it.
+  M.pull = new Map();
+  const pull = (id, from) => { const xs = M.pull.get(id); if (!xs) M.pull.set(id, [from]); else if (!xs.includes(from)) xs.push(from); };
+  if (strong.size) for (const f of FILMS) {
+    const mine = strong.has(f.id);
+    for (const j of f.sim || []) if (j !== f.id) {
+      if (strong.has(j)) pull(f.id, j);
+      if (mine && BY.has(j)) pull(j, f.id);
+    }
+  }
 }
 function quality(f) {
   let q = 0;
@@ -405,17 +442,18 @@ const warmed = (signals, T, f) => signals >= WARM ? T : (signals * T + (WARM - s
 /* Feature fit of a film under a model, and how much of it the model hasn't seen yet. */
 function fitOf(model, f) {
   let s = 0, mass = 0, unk = 0;
-  for (const [k, w] of FEAT.get(f.id) || []) {
+  for (const [k, w] of featsOf(f.id) || NONE) {
     s += w * (model.aff.get(k) || 0); mass += w; unk += w / (1 + (model.cnt.get(k) || 0));
   }
   return {fit: mass ? s / Math.sqrt(mass) : 0, unk: mass ? unk / mass : 1};
 }
 /* Boost from JustWatch's similar-titles graph: neighbours of films with a strong signal. sigOf(id) gives the signal. */
-function neighbourBoost(sigOf, f) {
+const STRONG = 0.9;
+function neighbourBoost(sigOf, f, among) {
   let nb = 0, pos = null, neg = null, best = 0, worst = 0;
-  for (const j of NEIGH.get(f.id) || []) {
+  for (const j of among || near(f.id)) {
     const sj = sigOf(j);
-    if (sj == null || Math.abs(sj) < 0.9) continue;
+    if (sj == null || Math.abs(sj) < STRONG) continue;
     nb += 0.35 * sj;
     if (sj > best) { best = sj; pos = j; }
     if (sj < worst) { worst = sj; neg = j; }
@@ -424,19 +462,29 @@ function neighbourBoost(sigOf, f) {
 }
 function scoreFilm(f) {
   const {fit, unk} = fitOf(M, f);
-  const {nb, pos, neg} = neighbourBoost(id => sig(eff(id)), f);
+  const {nb, pos, neg} = neighbourBoost(id => sig(eff(id)), f, M.pull.get(f.id) || NONE);
   f._fit = fit; f._nb = nb; f._q = quality(f); f._pos = pos; f._neg = neg; f._unk = unk;
   f._T = warmed(M.signals, fit + nb + f._q, f);
   f._m = matchPct(f._T);
 }
+let scored = false, RANKED = [];
 function scoreAll() {
+  learn();
   for (const f of FILMS) scoreFilm(f);
+  RANKED = FILMS.slice().sort(SORTS.match);   // best match first, for every list and strip that wants that
+  scored = true;
+}
+/* The first n films that pass a test, best match first. */
+function bestOf(test, n) {
+  const out = [];
+  for (const f of RANKED) if (test(f)) { out.push(f); if (out.length === n) break; }
+  return out;
 }
 function reasons(f) {
   const pos = [], neg = [];
   if (f._pos && f._nb > 0.15) pos.push("Like " + BY.get(f._pos).t);
   if (f._neg && f._nb < -0.15) neg.push("Like " + BY.get(f._neg).t);
-  const parts = FEAT.get(f.id).filter(([k]) => !k.startsWith("f:") && !k.startsWith("r:")).map(([k, w]) => [k, w * (M.aff.get(k) || 0)]).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]));
+  const parts = featsOf(f.id).filter(([k]) => !k.startsWith("f:") && !k.startsWith("r:")).map(([k, w]) => [k, w * (M.aff.get(k) || 0)]).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]));
   for (const [k, v] of parts) {
     if (v > 0.3 && pos.length < 3 && !k.startsWith("g:") && k !== "c:us") pos.push(featLabel(k));
     else if (v < -0.3 && neg.length < 2) neg.push(featLabel(k));
@@ -444,21 +492,24 @@ function reasons(f) {
   return {pos, neg, flags: (f.fl || []).map(x => FLAGS[x] || x)};
 }
 
-/* ---------- Availability ---------- */
+/* ---------- Availability ----------
+   Where you can watch a film: worked out once per redraw, since every list and strip asks. */
+let availAt = 0;
 function avail(f) {
+  if (f._av && f._av.at === availAt && f._av.o === f.o) return f._av;
   const own = [], free = [], other = [];
   for (const o of f.o || []) {
     if (owns(o[0])) own.push(o);
     else if (isFree(o[0])) (cfg.free ? free : other).push(o);
     else other.push(o);
   }
-  own.sort((a, b) => OWNABLE.indexOf(a[0]) - OWNABLE.indexOf(b[0]));
+  if (own.length > 1) own.sort((a, b) => OWNABLE.indexOf(a[0]) - OWNABLE.indexOf(b[0]));
   const fo = k => { const i = FREE_ORDER.indexOf(k); return i < 0 ? 99 : i; };
-  free.sort((a, b) => fo(a[0]) - fo(b[0]));
-  other.sort((a, b) => (OWNABLE.indexOf(a[0]) + 1 || 50) - (OWNABLE.indexOf(b[0]) + 1 || 50));
+  if (free.length > 1) free.sort((a, b) => fo(a[0]) - fo(b[0]));
+  if (other.length > 1) other.sort((a, b) => (OWNABLE.indexOf(a[0]) + 1 || 50) - (OWNABLE.indexOf(b[0]) + 1 || 50));
   const leave = own.length && own.every(o => o[2]) ? own.map(o => o[2]).sort().pop() : null;
   const tonight = own.length > 0 || free.length > 0;
-  return {own, free, other, leave, tonight};
+  return f._av = {own, free, other, leave, tonight, at: availAt, o: f.o};
 }
 /* Film data can come from other people (profiles, shared lists), so links are only ever built on known hosts. */
 const safePath = p => typeof p === "string" && /^\/[a-z]{2}\/[a-z0-9-]+(\/[a-z0-9-]+)*$/.test(p);
@@ -475,7 +526,7 @@ function servicesPhrase() {
 /* ---------- Filtering and ranking ---------- */
 const isCandidate = f => { const e = eff(f.id); return !e.s && !e.seen && !e.x && !f.gone && !f.nh; };
 const hiddenByFlags = f => (f.fl || []).some(x => cfg.hide[x]);
-function hasFeature(f, key) { return FEAT.get(f.id).some(([k]) => k === key); }
+function hasFeature(f, key) { return featsOf(f.id).some(([k]) => k === key); }
 /* Search matches the start of words in the title, original title, directors, tags, year and language, so "rec"
    finds [REC] but not Resurrection. */
 function hay(f) {
@@ -537,12 +588,14 @@ const SORTS = {
   leaving: (a, b) => (avail(a).leave || "9999") .localeCompare(avail(b).leave || "9999") || b._T - a._T
 };
 function diversify(list) {
-  const out = [], defer = [];
+  const out = [], by = [], defer = [], add = f => { out.push(f); by.push((f.dir || NONE)[0]); };
   for (const f of list) {
-    while (defer.length && out.length - defer[0].at >= 6) out.push(defer.shift().f);
-    const d = (f.dir || [])[0];
-    if (d && out.slice(-10).filter(x => (x.dir || [])[0] === d).length >= 2) defer.push({f, at: out.length});
-    else out.push(f);
+    while (defer.length && out.length - defer[0].at >= 6) add(defer.shift().f);
+    const d = (f.dir || NONE)[0];
+    let n = 0;
+    if (d) for (let i = Math.max(0, by.length - 10); i < by.length; i++) if (by[i] === d) n++;
+    if (n >= 2) defer.push({f, at: out.length});
+    else add(f);
   }
   return out.concat(defer.map(x => x.f));
 }
@@ -550,8 +603,8 @@ function diversify(list) {
    so nothing you look for vanishes. Returns the list, the films the service filter counts against, and how many
    matches the filters are hiding. */
 function forYouList() {
-  const look = lookup(), loose = look && ui.loose;
-  const base = FILMS.filter(f => (look ? !f.nh || eff(f.id) !== EMPTY : isCandidate(f)) && passes(f, loose ? {loose: true} : {skipSvc: true}));
+  const look = lookup(), loose = look && ui.loose, byMatch = ui.sort === "match" && !ui.mood;
+  const base = (byMatch && !look ? RANKED : FILMS).filter(f => (look ? !f.nh || eff(f.id) !== EMPTY : isCandidate(f)) && passes(f, loose ? {loose: true} : {skipSvc: true}));
   const pool = loose ? base : base.filter(onAnySvc);
   const cmp = ui.mood && ui.sort === "match" ? byMood : SORTS[ui.sort] || SORTS.match;
   let list = pool.slice();
@@ -561,20 +614,17 @@ function forYouList() {
     const done = f => isDone(eff(f.id)) ? 1 : 0;
     list.sort((a, b) => (rel ? rel.get(b.id) - rel.get(a.id) : 0) || (!ui.q ? done(a) - done(b) || (eff(b.id).s || 0) - (eff(a.id).s || 0) : 0) || cmp(a, b));
   } else {
-    list.sort(cmp);
+    if (!byMatch) list.sort(cmp);
     if (ui.sort === "match" && !ui.tag && (cold() || ui.mood)) list = diversify(list);
     else if (ui.sort === "match" && !ui.tag) {
       list = diversify(list);
       const head = new Set(list.slice(0, 120).map(f => f.id));
       const wild = pool.filter(f => f._unk >= 0.4 && f._q >= 0.15 && f._m >= 45 && !head.has(f.id))
         .sort((a, b) => (b._q + 1.3 * b._unk + 0.3 * b._fit) - (a._q + 1.3 * a._unk + 0.3 * a._fit));
-      const used = new Set();
       for (let pos = WILD_EVERY - 1, i = 0; pos < list.length && i < wild.length; pos += WILD_EVERY, i++) {
         const w = wild[i];
-        if (used.has(w.id)) continue;
-        list = list.filter(x => x.id !== w.id);
+        list.splice(list.indexOf(w), 1);
         list.splice(pos, 0, w);
-        used.add(w.id);
         ui.wild.add(w.id);
       }
     }
@@ -586,10 +636,11 @@ function forYouList() {
 /* ---------- Rendering: shared pieces ---------- */
 const posterOk = f => f.px && typeof f.jid === "string" && /^[a-z]{1,4}\d{1,12}$/.test(f.jid);
 const TP_RE = /^\/[A-Za-z0-9_-]{6,64}\.(jpg|png)$/;
-/* Self-hosted JustWatch thumbnails; films added from TMDB use TMDB's poster through our own image proxy until then. */
+/* Self-hosted thumbnails for the films we know; anything else, and big ones, come from TMDB through our own server. */
 function posterSrc(f, big) {
   if (posterOk(f)) return `/p/${f.jid}.webp`;
-  if (typeof f.tp === "string" && TP_RE.test(f.tp)) return `/api/img/${big ? "w342" : "w154"}${f.tp}`;
+  if (f.pp && f.tm > 0 && !big) return `/p/t${Math.floor(f.tm)}.webp`;
+  if (typeof f.tp === "string" && TP_RE.test(f.tp)) return `/i/${big ? "w342" : "w154"}${f.tp}`;
   return null;
 }
 function posterHTML(f, cls, w, h) {
@@ -735,7 +786,7 @@ function filmSheetHTML(f) {
     const v = M.aff.get("t:" + t) || 0;
     return `<button type="button" class="tag${auto ? " auto" : ""}${v > 0.3 ? " pos" : v < -0.3 ? " neg" : ""}" data-act="tag" data-key="t:${esc(t)}" title="${auto ? "Auto-tagged. " : ""}Your affinity ${v >= 0 ? "+" : ""}${v.toFixed(2)}. Tap to see more like it.">${esc(TAGS[t] || t)}</button>`;
   }).join("");
-  const sims = [...(NEIGH.get(f.id) || [])].map(id => BY.get(id)).filter(Boolean)
+  const sims = [...near(f.id)].map(id => BY.get(id)).filter(Boolean)
     .sort((x, y) => (sig(eff(y.id)) || 0) - (sig(eff(x.id)) || 0) || y._T - x._T).slice(0, 8)
     .map(s => { const se = eff(s.id); return `<button type="button" data-act="openid" data-id2="${esc(s.id)}">${esc(s.t)} <span class="${se.s ? "r" : ""}">${se.s ? se.s + "/10" : cold() ? esc(s.y || "") : s._m + "%"}</span></button>`; }).join("");
   const meta = [];
@@ -773,21 +824,22 @@ function filmSheetHTML(f) {
       <span class="fs-more">${typeof planBtnHTML === "function" && !done && !f.nh ? planBtnHTML(f) : ""}${typeof shareBtnHTML === "function" ? shareBtnHTML(f) : ""}</span></div>
     ${diaryHTML(f)}
     ${f.w ? `<p class="fs-pitch">${esc(f.w)}</p>` : ""}
-    ${f.d ? `<h4>Synopsis</h4><p>${esc(f.d)}</p>` : !f.w ? `<h4>Synopsis</h4><p class="hint">No synopsis saved for this one.</p>` : ""}
-    ${noInfo() ? "" : `<h4>Where to watch ${esc(inPlace())}</h4><ul class="offers">${offers.join("")}</ul>${newestNoteHTML(f, a)}`}
-    ${done || f.nh || cold() ? "" : `<h4>Why ${f._m}%</h4>${why ? `<p class="why">${why}</p>` : ""}
+    ${f.d ? `<h3>Synopsis</h3><p>${esc(f.d)}</p>` : !f.w ? `<h3>Synopsis</h3><p class="hint">No synopsis saved for this one.</p>` : ""}
+    ${noInfo() ? "" : `<h3>Where to watch ${esc(inPlace())}</h3><ul class="offers">${offers.join("")}</ul>${newestNoteHTML(f, a)}`}
+    ${done || f.nh || cold() ? "" : `<h3>Why ${f._m}%</h3>${why ? `<p class="why">${why}</p>` : ""}
       <div class="calc"><span>Taste fit</span><b>${pct(f._fit)}</b><span>Similar films you rated</span><b>${pct(f._nb)}</b><span>Critics</span><b>${pct(f._q)}</b><span>Score</span><b>${pct(f._T)}</b></div>`}
     ${fearHTML(f)}${notesHTML(f)}
-    <h4>Tags</h4><div class="tagrow">${tags || '<span class="hint">None yet</span>'}</div>
-    ${sims ? `<h4>Similar films</h4><div class="simrow">${sims}</div>` : ""}
-    ${meta.length ? `<h4>Details</h4><dl>${meta.join("")}</dl>` : ""}
+    <h3>Tags</h3><div class="tagrow">${tags || '<span class="hint">None yet</span>'}</div>
+    ${sims ? `<h3>Similar films</h3><div class="simrow">${sims}</div>` : ""}
+    ${meta.length ? `<h3>Details</h3><dl>${meta.join("")}</dl>` : ""}
     ${myListsHTML(f)}${typeof listPickHTML === "function" ? listPickHTML(f) : ""}
-    <h4>Links</h4><div class="links">${links.join("")}</div>`;
+    <h3>Links</h3><div class="links">${links.join("")}</div>`;
 }
 function openFilm(id) {
   if (!BY.has(id) && ALIAS.has(id)) id = ALIAS.get(id);
   if (!BY.has(id)) return;
   const d = $("filmDlg"), was = ui.film;
+  if (!scored) scoreAll();
   ui.film = id;
   renderFilmSheet();
   if (!d.open) { showDlg(d); setTimeout(() => { const c = $("closeFilm"); if (c && !wide()) c.focus({preventScroll: true}); }, 30); }
@@ -830,7 +882,8 @@ function renderTonight() {
     return;
   }
   const change = `<button type="button" class="linkish" data-set-open="services">Change</button>`;
-  const pool = FILMS.filter(f => isCandidate(f) && passes(f, {basic: true}) && inMood(f) && (noInfo() || avail(f).tonight)).sort(ui.mood ? byMood : SORTS.match);
+  const fits = f => isCandidate(f) && passes(f, {basic: true}) && inMood(f) && (noInfo() || avail(f).tonight);
+  const pool = ui.mood ? FILMS.filter(fits).sort(byMood) : bestOf(fits, 6);
   const mood = moodOf(ui.mood), what = mood ? `${mood[1]}: ${mood[2]}` : cold() ? "A good place to start" : "Your best unseen match";
   if (noInfo()) { if (!pool.length) { box.innerHTML = lab(esc(what) + ".") + `<p class="none">Nothing unseen fits your filters.</p>`; return; } }
   else if (!pool.length) { box.innerHTML = lab(`${mood ? esc(what) + ", on" : "Your best unseen match on"} ${esc(phrase)}. ${change}`) + `<p class="none">Nothing unseen ${mood ? "in that mood " : ""}is on your services right now.</p>`; return; }
@@ -876,8 +929,7 @@ function renderWarm() {
 }
 function renderStrips() {
   if (noInfo()) { $("strips").innerHTML = ""; return; }
-  const c = FILMS.filter(f => isCandidate(f) && passes(f, {basic: true}) && inMood(f));
-  const best = (test, n = 8) => c.filter(test).sort(SORTS.match).slice(0, n);
+  const ok = f => isCandidate(f) && passes(f, {basic: true}) && inMood(f), best = test => bestOf(f => ok(f) && test(f), 8);
   const li = (f, when, soon) => `<li><button type="button" data-act="openid" data-id2="${esc(f.id)}" aria-haspopup="dialog">${posterHTML(f, "", 56, 84)}${cold() ? "" : `<span class="mm ${matchClass(f._m)}">${f._m}%</span>`}<span class="st">${esc(f.t)}<small>${esc(f.y || "")}</small></span><span class="when${soon ? " soon" : ""}">${esc(when)}</span></button></li>`;
   const strip = (h, sub, items, none) => `<section class="strip"><h2>${h}</h2><p class="sub">${sub}</p>${items.length ? `<ol>${items.join("")}</ol>` : `<p class="empty">${none}</p>`}</section>`;
   const on = f => { const a = avail(f), o = a.own[0] || a.free[0]; return o ? ownName(o[0]) : ""; };
@@ -885,7 +937,7 @@ function renderStrips() {
   const isNew = () => strip("New on your services", "Added in the last two weeks", fresh, `Nothing new ${cold() ? "" : "that fits you "}this fortnight.`);
   const out = [];
   if (isHome()) {
-    const leaving = c.map(f => [f, avail(f).leave]).filter(([, l]) => l && daysUntil(l) <= SOON_DAYS).sort((x, y) => y[0]._T - x[0]._T).slice(0, 8);
+    const leaving = best(f => avail(f).leave && daysUntil(avail(f).leave) <= SOON_DAYS).map(f => [f, avail(f).leave]);
     out.push(isNew(), strip("Leaving soon", "Last chance on your services", leaving.map(([f, l]) => li(f, `Leaves ${shortDate(l)}`, daysUntil(l) <= 7)), "Nothing you’d want is leaving this month."));
   } else {
     // Leaving dates are only in the UK's data. Elsewhere, what's free and what few people have seen fill the row.
@@ -966,10 +1018,10 @@ function suggestHTML(q) {
   const k = foldKey(q);
   if (k.length < 2) return "";
   const starts = s => { const f = foldKey(s); return f.startsWith(k) || f.split(" ").some(w => w.startsWith(k)); };
-  const dirs = DIRS.filter(([d]) => starts(d)).slice(0, 4);
+  const people = dirs().filter(([d]) => starts(d)).slice(0, 4);
   const tags = Object.entries(TAGS).filter(([, l]) => starts(l)).slice(0, 3);
   let html = "";
-  if (dirs.length) html += `<p class="sg-h">Directors</p>` + dirs.map(([d, c]) => `<button type="button" class="sg" data-act="dir" data-key="${esc(d)}">${esc(d)}<small>${plural(c, "film")}</small></button>`).join("");
+  if (people.length) html += `<p class="sg-h">Directors</p>` + people.map(([d, c]) => `<button type="button" class="sg" data-act="dir" data-key="${esc(d)}">${esc(d)}<small>${plural(c, "film")}</small></button>`).join("");
   if (tags.length) html += `<p class="sg-h">Subgenres</p>` + tags.map(([t, l]) => `<button type="button" class="sg" data-act="tag" data-key="t:${esc(t)}">${esc(l)}</button>`).join("");
   if (typeof findOn === "function" && findOn()) html += `<button type="button" class="sg web" data-act="find">Search every film for “${esc(q.trim())}”<small>Add anything that isn’t in the Dread List yet</small></button>`;
   return html;
@@ -1031,7 +1083,7 @@ function renderFor(keepBar) {
   const n = list.length.toLocaleString("en-GB");
   const chart = browsing && cold() && ui.sort === "match";
   const mood = moodOf(ui.mood);
-  $("forHead").innerHTML = !browsing ? "" : mood ? `<div class="sect"><h2>${esc(mood[1])}</h2><span>${n} unseen films, ${cold() ? "our order for now" : "best match first"}</span></div>`
+  $("forHead").innerHTML = !browsing ? `<h2 class="sr">Results</h2>` : mood ? `<div class="sect"><h2>${esc(mood[1])}</h2><span>${n} unseen films, ${cold() ? "our order for now" : "best match first"}</span></div>`
     : chart ? `<div class="sect"><h2>Where to start</h2><span>Our order for now, out of ${n} films</span></div>`
     : `<div class="sect"><h2>Ranked for you</h2><span>${n} unseen films, best match first</span></div>`;
   $("listFor").innerHTML = shown.length ? shown.map((f, i) => rowHTML(f, chart ? {left: rankHTML(i + 1)} : null)).join("") :
@@ -1138,7 +1190,7 @@ function renderTaste() {
   $("taste").innerHTML = `
     <div class="stats">
       <div><b>${rated.length}</b><span>rated</span></div><div><b>${avg}</b><span>average score</span></div><div><b>${wants}</b><span>wanted</span></div><div><b>${passed}</b><span>passed</span></div>
-      <div><b>${FILMS.filter(f => !f.gone && !f.added).length.toLocaleString("en-GB")}</b><span>films ranked for you</span></div><div><b>${tonight}</b><span>unseen, watch tonight</span></div>
+      <div><b>${FILMS.filter(f => !f.gone && !f.added).length.toLocaleString("en-GB")}</b><span>films ranked for you</span></div><div><b>${tonight.toLocaleString("en-GB")}</b><span>unseen, watch tonight</span></div>
     </div>
     <div class="taste-grid">
       <section><h2>What pulls you in</h2><p>Learned from your ratings, wants and passes. Tap one to filter For you by it.</p>${pos.length ? barsHTML(pos, 2) : `<p class="hint">Rate a few films to see this.</p>`}</section>
@@ -1170,9 +1222,11 @@ function counts() {
   if (typeof renderNote === "function") renderNote();
 }
 function refresh(opts) {
+  availAt++;
   if (FILMS.length && !where.busy && hereCC() !== where.cc) goPlace();
-  if (FILMS.length) { topUpSnaps(); if (adoptGone()) buildDirs(); }
-  learn();
+  // The welcome shows no scores, so someone's first visit doesn't wait for five thousand of them.
+  if (ui.view === "welcome" && !$("filmDlg").open) { scored = false; renderView(opts); return; }
+  if (FILMS.length) { topUpSnaps(); adoptGone(); }
   scoreAll();
   counts();
   renderView(opts);
@@ -1195,11 +1249,18 @@ function keepPlace(draw) {
   }
   if (again && !document.contains(at) && document.activeElement === document.body) { const el = document.querySelector(again); if (el) el.focus({preventScroll: true}); }
 }
-/* More has arrived in the background. Redraw, unless that would shuffle a list someone is part-way down. */
-function joinIn() {
-  if (["for", "want", "browse"].includes(ui.view) && window.scrollY > 300) { learn(); scoreAll(); counts(); }
-  else refresh({keepBar: true});
+/* More has arrived in the background. Redraw, unless that would shuffle a list someone is part-way down. New films need
+   scoring; new addresses and synopses don't. */
+function joinIn(films) {
+  const reading = ["for", "want", "browse"].includes(ui.view) && window.scrollY > 300;
+  if (films && !reading) { refresh({keepBar: true}); return; }
+  if (films) { availAt++; scoreAll(); counts(); }
+  else if (!reading) renderView({keepBar: true});
+  if (ui.film && $("filmDlg").open) renderFilmSheet();
 }
+/* Each view's name, as a heading for people who find their way about by them. The welcome has its own. */
+const VIEW_NAME = {for: "For you", browse: "Browse", want: "Watchlist", rated: "Your ratings", diary: "Your diary", mylists: "Your lists", rewind: "Rewind",
+  together: "Together", plan: "Plan your nights", taste: "Your taste", profile: "Someone’s public list"};
 function renderView(opts) {
   if (opts && opts.keepBar && !opts.placed) { keepPlace(() => renderView(Object.assign({}, opts, {placed: 1}))); return; }
   const v = ui.view, keep = !!(opts && opts.keepBar);
@@ -1207,6 +1268,8 @@ function renderView(opts) {
   const tab = {diary: "rated", mylists: "rated", rewind: "rated"}[v] || v;
   document.querySelectorAll(".tabs a").forEach(a => a.setAttribute("aria-current", a.dataset.view === tab ? "page" : "false"));
   document.body.dataset.view = v;
+  $("viewH").hidden = !VIEW_NAME[v];
+  $("viewH").textContent = VIEW_NAME[v] || "";
   // The bar lives in whichever of For you and the Watchlist is showing, so its ids stay unique.
   if (v !== "for") $("barFor").innerHTML = "";
   if (v !== "want") $("barWant").innerHTML = "";
@@ -1250,6 +1313,7 @@ function route() {
   if (tag) Object.assign(ui, {tag, q: "", dir: "", shown: PAGE});  // from one of the public lists (/#tag=folk)
   refresh({keepScroll: false});
   window.scrollTo(0, 0);
+  moreLater();
   // A shared link to one film (/#film=<id>) opens its details over For you.
   if (report) openReport(report[0], report[1]);
   const known = () => BY.has(film) || ALIAS.has(film);
@@ -1622,16 +1686,21 @@ function merge(a, b) {
    The page loads its film data and asks the server who you are at the same time. Signed in, your list comes from your
    account (cached in this browser for speed); otherwise it lives in this browser. On GitHub Pages or offline there is
    no server, and the page works as before, browser-only. */
+/* Lets the browser draw and answer taps between two long jobs. */
+const breathe = () => new Promise(r => setTimeout(r));
+const whenIdle = (f, ms) => { if (window.requestIdleCallback) requestIdleCallback(f, {timeout: ms}); else setTimeout(f, Math.min(ms, 1200)); };
 const timeNow = () => new Date().toLocaleTimeString(LOC(), {hour: "2-digit", minute: "2-digit"});
 async function boot() {
   applyTheme();
   wire();
   store.del("dread.sync.v1"); // the first version's per-browser token, long unused
-  const placeP = loadPlace(hereCC());
-  const acctP = initAccount();
+  const today = loadPlace(hereCC()), acctP = initAccount();
+  today.catch(() => { /* dealt with below */ });
   earlyWelcome();
+  let kept = null;
   try {
-    const p = await placeP;
+    kept = await keptPlace(hereCC());
+    const p = kept || await today;
     setPlace(p);
     prepare(p.films);
   } catch (e) {
@@ -1641,25 +1710,24 @@ async function boot() {
     return;
   }
   await acctP;
+  await breathe();
   cfg = state.cfg;
   applyTheme();
   // The account may have picked another country than this connection suggests.
-  if (hereCC() !== where.cc) { try { const p = await loadPlace(hereCC()); setPlace(p); prepare(p.films); } catch (e) { /* stay with the first */ } }
-  if (ALIAS.size && migrateAliases()) { adoptGone(); buildDirs(); }
+  if (hereCC() !== where.cc) { try { const p = await loadPlace(hereCC()); setPlace(p); prepare(p.films); kept = null; } catch (e) { /* stay with the first */ } }
+  if (ALIAS.size && migrateAliases()) adoptGone();
   $("boot").remove();
-  showSource();
+  whenIdle(showSource, 1000);
   await afterBoot();
   loadMyLists();
   route();
   if (welPending) welcomeGo(welPending);
   startSync();
+  if (kept) freshen(today);
   // Works offline from the second visit. Private windows and some hardened browsers don't allow it, which is fine.
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("/sw.js").catch(() => {});
     navigator.serviceWorker.ready.then(r => r.active && r.active.postMessage({keep: isHome() ? ["/data.json"] : ["/pool.json", `/where/${where.cc}.json`]})).catch(() => {});
   }
-  // The deep cuts can wait until the page has settled, and stay away on connections set to save data, unless your plan needs them.
-  if ((cfg.plan || []).some(([, id]) => !BY.has(id) && !ALIAS.has(id))) loadMore();
-  else if (!(navigator.connection && navigator.connection.saveData)) (window.requestIdleCallback || (f => setTimeout(f, 1200)))(() => loadMore(), {timeout: 4000});
 }
 document.addEventListener("DOMContentLoaded", boot, {once: true});

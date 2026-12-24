@@ -35,7 +35,6 @@ function filmFor(id, snapData) {
   if (f.tm) { f.added = 1; f.o = Array.isArray(f.o) ? f.o : []; } else { f.gone = 1; f.o = []; }
   FILMS.push(f);
   BY.set(id, f);
-  FEAT.set(id, features(f));
   scoreFilm(f);
   return f;
 }
@@ -49,7 +48,7 @@ function memberModels(detail) {
     for (const id of Object.keys(m.films)) {
       const s = sig(get(id));
       if (s == null) continue;
-      const feats = FEAT.get(id) || (m.snaps && m.snaps[id] ? features(Object.assign({id}, m.snaps[id])) : null);
+      const feats = featsOf(id) || (m.snaps && m.snaps[id] ? features(Object.assign({id}, m.snaps[id])) : null);
       if (feats) items.push([feats, s]);
     }
     return {handle: m.handle, you: false, get, sigOf: id => sig(get(id)), model: learnFrom(items), hide: m.hide || {}};
@@ -206,7 +205,7 @@ function listPickHTML(f) {
   if (!acct.user) return "";
   if (tg.lists === null) { if (!tg.listsLoading) loadLists().then(rerender); return ""; }
   if (!tg.lists.length) return "";
-  return `<h4>Add to a shared list</h4><div class="tagrow">${tg.lists.map(l => `<button type="button" class="tag" data-tg="pick" data-list="${esc(l.id)}">${esc(l.name)}</button>`).join("")}</div>`;
+  return `<h3>Add to a shared list</h3><div class="tagrow">${tg.lists.map(l => `<button type="button" class="tag" data-tg="pick" data-list="${esc(l.id)}">${esc(l.name)}</button>`).join("")}</div>`;
 }
 
 /* ---------- Public profiles ---------- */

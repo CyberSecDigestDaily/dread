@@ -266,7 +266,7 @@ export async function addedFeed(env, request) {
    Only TMDB poster paths of a fixed shape, at a few sizes; cached at the edge for a month. */
 export async function tmdbImage(env, request, ctx, size, file) {
   if (!SIZES.has(size) || !IMG_FILE.test(file)) throw new HttpError(404, "not_found", "No such image.");
-  const cache = caches.default, cacheKey = new Request(new URL(request.url).origin + `/api/img/${size}/${file}`);
+  const cache = caches.default, cacheKey = new Request(new URL(request.url).origin + `/i/${size}/${file}`);
   const hit = await cache.match(cacheKey);
   if (hit) return hit;
   let res;

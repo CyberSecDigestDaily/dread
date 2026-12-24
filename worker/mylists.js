@@ -64,7 +64,7 @@ const runtime = m => m ? (m >= 60 ? `${Math.floor(m / 60)}h ${String(m % 60).pad
 const GORE = {L: "Low gore", M: "Medium gore", H: "High gore", X: "Extreme gore"};
 function item(e, i, ranked) {
   const f = e.f, href = /^tmdb-/.test(e.id) ? `/#film=${e.id}` : `/film/${e.id}`;
-  const src = f.px && f.jid ? `/p/${f.jid}.webp` : f.tm && f.tp ? `/api/img/w154${f.tp}` : "";
+  const src = f.px && f.jid ? `/p/${f.jid}.webp` : f.tm && f.tp ? `/i/w154${f.tp}` : "";
   const facts = [(f.dir || []).slice(0, 2).join(" and "), runtime(f.rn), GORE[f.g]].filter(Boolean).map(esc).join(" · ");
   return `<li>${ranked ? `<span class="lp-n" aria-hidden="true">${String(i + 1).padStart(2, "0")}</span>` : ""}<a class="lp-p" href="${esc(href)}" tabindex="-1" aria-hidden="true">` +
     (src ? `<img class="lp-img" src="${esc(src)}" alt="" width="74" height="105" loading="lazy" decoding="async">` : `<span class="lp-img blank" aria-hidden="true">?</span>`) +

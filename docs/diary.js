@@ -35,7 +35,7 @@ function diaryHTML(f) {
   const e = eff(f.id);
   if (!isDone(e)) return "";
   const d = e.d || [], today = localDay();
-  return `<h4>Your diary</h4><div class="dy">
+  return `<h3>Your diary</h3><div class="dy">
       ${d.length ? `<ul class="dy-dates">${d.map((x, i) => `<li>${esc(longDay(x))}${i < d.length - 1 ? " <small>rewatch</small>" : ""}<button type="button" data-dy="drop" data-d="${x}" aria-label="Take ${esc(longDay(x))} out of your diary">×</button></li>`).join("")}</ul>` : ""}
       <div class="btns left">${d.includes(today) ? "" : `<button type="button" class="act" data-dy="today">Watched it today</button>`}
         <label class="dy-on">${d.length ? "Another day" : "Or another day"} <input type="date" id="dyOn" max="${today}"></label></div>
@@ -230,7 +230,7 @@ function renderTheirs(box) {
 function myListsHTML(f) {
   loadMyLists();
   const lists = mlLive().sort((a, b) => String(b.t).localeCompare(String(a.t))).slice(0, 12);
-  return `<h4>Your lists</h4><div class="tagrow">${lists.map(l => `<button type="button" class="tag" data-ml="toggle" data-list="${esc(l.id)}" aria-pressed="${l.films.some(x => x.id === f.id)}">${esc(l.name)}</button>`).join("")}<button type="button" class="tag" data-ml="new">New list…</button></div>`;
+  return `<h3>Your lists</h3><div class="tagrow">${lists.map(l => `<button type="button" class="tag" data-ml="toggle" data-list="${esc(l.id)}" aria-pressed="${l.films.some(x => x.id === f.id)}">${esc(l.name)}</button>`).join("")}<button type="button" class="tag" data-ml="new">New list…</button></div>`;
 }
 
 /* ---------- Rewind ---------- */

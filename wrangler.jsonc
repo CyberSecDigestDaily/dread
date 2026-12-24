@@ -13,7 +13,7 @@
     "binding": "ASSETS",
     // The API, profile and film pages, plus page documents so www.dreadlist.co.uk can be redirected to the bare domain.
     // Everything else (scripts, styles, data, posters, fonts) is served straight from the edge without the Worker.
-    "run_worker_first": ["/api/*", "/u/*", "/l/*", "/film/*", "/", "/lists", "/lists/*", "/streaming", "/streaming/*", "/directors", "/director/*",
+    "run_worker_first": ["/api/*", "/i/*", "/u/*", "/l/*", "/film/*", "/", "/lists", "/lists/*", "/streaming", "/streaming/*", "/directors", "/director/*",
       "/guides", "/guides/*", "/privacy", "/about", "/googlefa7b9c8ca7dbe7bc.html"]
   },
   "d1_databases": [
