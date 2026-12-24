@@ -9,7 +9,7 @@ import * as auth from "./auth.js";
 import {getState, postState} from "./sync.js";
 import * as lists from "./lists.js";
 import {patchMe, deleteMe, exportMe, publicProfile, hints} from "./account.js";
-import {filmPage, notFound, appLinks} from "./pages.js";
+import {appPage, filmPage, notFound, appLinks} from "./pages.js";
 import {build} from "./build.js";
 import {findStatus, browse, findSearch, findFilm, findAdded, addedFeed, tmdbImage} from "./find.js";
 
@@ -57,7 +57,7 @@ const ROUTES = [
   ["GET", "/api/find/status", env => findStatus(env)],
   ["GET", "/api/browse", (env, req, ctx, p, url) => browse(env, req, url)],
   ["GET", "/api/find", (env, req, ctx, p, url) => findSearch(env, req, url)],
-  ["GET", "/api/find/:id", (env, req, ctx, p) => findFilm(env, req, p.id)],
+  ["GET", "/api/find/:id", (env, req, ctx, p, url) => findFilm(env, req, p.id, url)],
   ["POST", "/api/find/:id", (env, req, ctx, p) => findAdded(env, req, p.id)],
   ["GET", "/api/added", (env, req) => addedFeed(env, req)],
   ["GET", "/api/img/:size/:file", (env, req, ctx, p) => tmdbImage(env, req, ctx, p.size, p.file)]
@@ -118,17 +118,14 @@ export default {
     if (url.pathname === "/robots.txt") return withHeaders(text(ROBOTS_TXT, 86400), "api");
     const links = url.pathname.startsWith("/.well-known/") ? appLinks(env, url.pathname) : null;
     if (links) return withHeaders(links, "api");
-    if (url.pathname.startsWith("/film/")) return filmPage(env, url);
+    if (url.pathname.startsWith("/film/")) return filmPage(env, request, url);
     if (url.pathname.startsWith("/api/")) {
       let res;
       try { res = url.pathname.startsWith("/api/build/") ? await build(env, request, ctx, url) : await api(request, env, ctx, url); } catch (e) { res = errorResponse(e); }
       return withHeaders(res, "api");
     }
     // Profile pages are the app itself; the page reads the name from the path.
-    if (/^\/u\/[A-Za-z0-9_-]{1,40}\/?$/.test(url.pathname)) {
-      const res = await env.ASSETS.fetch(new Request(new URL("/", url), {method: "GET", headers: request.headers}));
-      return withHeaders(res, "page");
-    }
+    if (url.pathname === "/" || /^\/u\/[A-Za-z0-9_-]{1,40}\/?$/.test(url.pathname)) return appPage(env, request, url);
     const res = await env.ASSETS.fetch(request);
     if (res.status === 404 && /\btext\/html\b/.test(request.headers.get("Accept") || "")) return notFound(env, url);
     return (res.headers.get("Content-Type") || "").startsWith("text/html") ? withHeaders(res, "page") : res;

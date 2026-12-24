@@ -1,7 +1,7 @@
 {
   "name": "Dread List",
   "short_name": "Dread List",
-  "description": "A horror recommender for the UK that learns your taste: where every film streams tonight, what's new and what's leaving.",
+  "description": "A horror recommender that learns your taste and shows where every film streams tonight, in your country.",
   "id": "/",
   "start_url": "/",
   "scope": "/",

@@ -1,11 +1,13 @@
 "use strict";
 /* Dread List: a horror recommender that learns from your buttons.
-   data.json is rebuilt daily by refresh.py (JustWatch UK + Wikidata). Ratings, wants, passes and settings live in
-   this browser, and in your account if you sign in (account.js); shared lists and profiles are in together.js, adding
-   films from TMDB in find.js, the welcome page, onboarding and share cards in extras.js.
+   data.json is rebuilt daily by refresh.py (JustWatch UK + Wikidata); every other country's streaming info and the
+   deep cuts come from world.py (TMDB) and are handled in where.js. Ratings, wants, passes and settings live in this
+   browser, and in your account if you sign in (account.js); shared lists and profiles are in together.js, adding films
+   from TMDB in find.js, the welcome page, onboarding and share cards in extras.js.
    No third-party requests from the page itself. */
 
 /* ---------- Config ---------- */
+/* The UK's services. where.js swaps these three for another country's when you're somewhere else. */
 const SVC = {
   nf: {n: "Netflix"}, pv: {n: "Prime Video"}, dp: {n: "Disney+"}, cr: {n: "Crunchyroll"},
   /* HBO Max's Basic with Ads plan (what NOW Entertainment & HBO Max and Sky include) leaves out the newest films, the
@@ -23,7 +25,7 @@ const SVC = {
 };
 const OWNABLE = ["nf", "pv", "dp", "hbo", "hbos", "nowe", "cr", "nowc", "sh", "pp", "mubi", "atv", "bfi"];
 const FREE_ORDER = ["bbc", "c4", "itvx", "my5", "tubi", "mx", "plex", "pluto", "ytf", "rakuten"];
-const DEFAULT_CFG = {svc: {nf: 1, pv: 1, dp: 1, hbo: 1, nowe: 1, cr: 1}, free: 1, hide: {}, theme: "auto", share: 0, en: 0, any: 0, plan: [], t: ""};
+const DEFAULT_CFG = {svc: {nf: 1, pv: 1, dp: 1, hbo: 1, nowe: 1, cr: 1}, free: 1, hide: {}, theme: "auto", share: 0, en: 0, any: 0, cc: "", plan: [], t: ""};
 const TAGS = {"found-footage": "Found footage", liminal: "Liminal", claustrophobic: "Claustrophobic", isolation: "Isolation",
   creature: "Creatures", "body-horror": "Body horror", paranoia: "Paranoia", outbreak: "Outbreaks", ghost: "Ghosts",
   possession: "Possession", occult: "Occult", folk: "Folk horror", cult: "Cults", religious: "Religious", witch: "Witches",
@@ -69,14 +71,14 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const nowISO = () => new Date().toISOString();
 const todayISO = () => new Date().toISOString().slice(0, 10);
 const daysUntil = iso => Math.round((new Date(iso + "T12:00:00Z") - new Date(todayISO() + "T12:00:00Z")) / 864e5);
-const shortDate = iso => new Date(iso + "T12:00:00Z").toLocaleDateString("en-GB", {day: "numeric", month: "short"});
+const shortDate = iso => new Date(iso + "T12:00:00Z").toLocaleDateString(LOC(), {day: "numeric", month: "short"});
 const runtime = m => m ? (m >= 60 ? `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m` : `${m}m`) : "";
 const store = {
   get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* storage blocked */ } },
   del(k) { try { localStorage.removeItem(k); } catch (e) { /* storage blocked */ } }
 };
-const svcName = k => SVC[k] ? SVC[k].n : k.startsWith("ch:") ? k.slice(3) : k.startsWith("free:") ? k.slice(5) : k;
+const svcName = k => SVC[k] ? SVC[k].n : k.startsWith("ch:") ? k.slice(3) : k.startsWith("free:") ? k.slice(5) : UK.svc[k] ? UK.svc[k].n : k.replace(/-/g, " ").replace(/^./, c => c.toUpperCase());
 const isFree = k => !!(SVC[k] && SVC[k].free) || k.startsWith("free:");
 /* Whether you pay for a service. HBO Max Standard and above include everything in Basic with Ads. */
 const owns = k => !!cfg.svc[k] || (k === "hbo" && !!cfg.svc.hbos);
@@ -99,6 +101,7 @@ function svcCost(k) {
 /* A service's label in Settings and the getting-started guide. */
 function svcLabelHTML(k, withPrice) {
   const s = SVC[k];
+  if (!isHome()) return `${esc(s.n)}${s.lib ? " <small>Free with a library card</small>" : withPrice ? ` <small>${plural(s.films, "horror film")}</small>` : ""}`;
   const small = k === "hbo" ? "Basic with Ads: comes with NOW Entertainment & HBO Max, and with Sky"
     : k === "hbos" ? "Standard with Ads or above, or the £1 upgrade: adds the newest films, straight after their cinema run"
     : withPrice && s.p ? `£${s.p.toFixed(2)} a month` : "";
@@ -151,7 +154,7 @@ let cfg = state.cfg;
 function defaultCfg() { return JSON.parse(JSON.stringify(DEFAULT_CFG)); }
 /* Planned nights: [date, film id], one film a night. */
 function cleanPlan(p) {
-  return Array.isArray(p) ? p.filter(n => Array.isArray(n) && /^\d{4}-\d{2}-\d{2}$/.test(n[0]) && /^[a-z0-9][a-z0-9-]{0,79}$/.test(n[1])).slice(0, 31).map(n => [n[0], n[1]]) : [];
+  return Array.isArray(p) ? p.filter(n => Array.isArray(n) && /^\d{4}-\d{2}-\d{2}$/.test(n[0]) && /^[a-z0-9][a-z0-9-]{0,79}$/.test(n[1])).slice(0, 100).map(n => [n[0], n[1]]) : [];
 }
 function normState(s) {
   const out = {v: 3, films: {}, cfg: defaultCfg()};
@@ -172,7 +175,7 @@ function normState(s) {
     const c = defaultCfg();
     out.cfg = {svc: Object.assign({}, s.cfg.svc || c.svc), free: s.cfg.free === 0 ? 0 : 1, hide: Object.assign({}, s.cfg.hide || {}),
       theme: ["auto", "dark", "light"].includes(s.cfg.theme) ? s.cfg.theme : "auto", share: s.cfg.share === 1 ? 1 : 0,
-      en: s.cfg.en === 1 ? 1 : 0, any: s.cfg.any === 1 ? 1 : 0, plan: cleanPlan(s.cfg.plan), t: String(s.cfg.t || "")};
+      en: s.cfg.en === 1 ? 1 : 0, any: s.cfg.any === 1 ? 1 : 0, cc: /^[A-Z]{2}$/.test(s.cfg.cc) ? s.cfg.cc : "", plan: cleanPlan(s.cfg.plan), t: String(s.cfg.t || "")};
     if (out.cfg.svc.hbos) out.cfg.svc.hbo = 1;
   }
   return out;
@@ -242,13 +245,18 @@ function prepare(data) {
   FILMS.forEach(f => (f.al || []).forEach(a => { if (typeof a === "string" && !BY.has(a)) ALIAS.set(a, f.id); }));
   SEED = new Map(FILMS.filter(f => toScore(f.seed)).map(f => [f.id, toScore(f.seed)]));
   NEIGH = new Map();
-  const link = (a, b) => { if (!BY.has(a) || !BY.has(b) || a === b) return; if (!NEIGH.has(a)) NEIGH.set(a, new Set()); NEIGH.get(a).add(b); };
-  FILMS.forEach(f => (f.sim || []).forEach(j => { link(f.id, j); link(j, f.id); }));
+  FILMS.forEach(linkSimilar);
+  FILMS.forEach(placeFilm);
   FEAT = new Map(FILMS.map(f => [f.id, features(f)]));
   DATA_CHECKED = data.checked ? new Date(data.checked) : null;
   topUpSnaps();
   adoptGone();
   buildDirs();
+}
+/* Similar films point both ways: if one lists the other, each is a neighbour of the other. */
+function linkSimilar(f) {
+  const link = (a, b) => { if (!BY.has(a) || !BY.has(b) || a === b) return; if (!NEIGH.has(a)) NEIGH.set(a, new Set()); NEIGH.get(a).add(b); };
+  if (f) (f.sim || []).forEach(j => { link(f.id, j); link(j, f.id); });
 }
 /* Move entries filed under an alias to the film's real id (newest change wins, as in sync). */
 function migrateAliases() {
@@ -281,7 +289,7 @@ function adoptGone() {
     if (!e.f || BY.has(id) || ALIAS.has(id)) continue;
     if (!(e.s || e.seen || e.w || e.x)) continue;
     const f = Object.assign({id, o: []}, e.f);
-    if (!f.tm) { f.gone = 1; f.o = []; } else { f.added = 1; f.o = Array.isArray(f.o) ? f.o : []; }
+    if (!f.tm) { f.gone = 1; f.o = []; } else { f.added = 1; f.o = Array.isArray(f.o) ? f.o : []; placeFilm(f); }
     FILMS.push(f);
     BY.set(id, f);
     FEAT.set(id, features(f));
@@ -366,6 +374,7 @@ function learn() {
 function quality(f) {
   let q = 0;
   if (typeof f.im === "number") q += 0.35 * clamp((f.im - 6.3) / 0.8, -2, 2) * Math.min(1, (f.iv || 0) / 6000 + (f.cur || f.seed ? 1 : 0));
+  else if (typeof f.v === "number") q += 0.35 * clamp((f.v - 6.2) / 0.8, -2, 2) * Math.min(1, (f.vc || 0) / 400);  // deep cuts: TMDB's score and votes
   if (typeof f.rt === "number") q += 0.2 * clamp((f.rt - 75) / 20, -2, 1.5);
   return q;
 }
@@ -374,12 +383,12 @@ const cold = () => M.signals < WARM;
 /* Where a film sits for someone we know nothing about: hand-picked first, then well-known and well-reviewed. Very old,
    animated and extreme films wait until there's a reason to show them. */
 function starterScore(f) {
-  let s = quality(f) + 0.55 * clamp(Math.log10(Math.max(f.iv || 0, 1)) - 4.3, -1, 1.2);
+  let s = quality(f) + 0.55 * clamp(Math.log10(Math.max(f.iv || (f.vc || 0) * 30, 1)) - 4.3, -1, 1.2);
   s += (f.p ? 0.9 : 0) + (f.cur ? 0.55 : (f.tg || []).length ? 0.35 : 0);
   if (f.y < 1970) s -= 0.9; else if (f.y < 1980) s -= 0.25;
   if ((f.tg || []).concat(f.ta || []).includes("animated")) s -= 1.5;
   if (f.g === "X") s -= 1;
-  if (!f.ce) s -= 0.3;
+  if (!f.ce && !f.deep) s -= 0.3;
   return s;
 }
 /* A score on its way from the editor's order to the model's, a step per signal. */
@@ -579,11 +588,11 @@ function posterHTML(f, cls, w, h) {
     : `<span class="${cls} blank" aria-hidden="true">?</span>`;
 }
 function matchClass(m) { return m >= 85 ? "hot" : m < 50 ? "cool" : ""; }
-const offerA = (f, o, cls, label) => `<a class="watch ${cls}" href="${esc(o[1] || jwLink(f))}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+const offerA = (f, o, cls, label) => `<a class="watch ${cls}" href="${esc(offerURL(f, o))}" target="_blank" rel="noopener noreferrer">${label}</a>`;
 /* The main watch button: your services first, then free, rent, other subscriptions. With a service filter on, the
    filtered service wins. */
 function watchHTML(f, a) {
-  if (cfg.any) return "";
+  if (noInfo()) return "";
   if (f.gone) return `<a class="watch other" href="${esc(jwLink(f))}" target="_blank" rel="noopener noreferrer">Check JustWatch</a>`;
   if (ui.svc.size) {
     const keys = [...ui.svc].flatMap(t => t.split("|"));
@@ -595,18 +604,18 @@ function watchHTML(f, a) {
   if (a.free.length) return offerA(f, a.free[0], "free", `Free on ${esc(svcName(a.free[0][0]))}`);
   const sub = a.other.find(o => !isFree(o[0]));
   if (f.rent) {
-    const href = f.rent[2] || jwLink(f);
-    return `<a class="watch rent" href="${esc(href)}" target="_blank" rel="noopener noreferrer">Rent £${f.rent[0].toFixed(2)}${f.rent[1] ? " on " + esc(f.rent[1]) : ""}</a>${sub ? `<span class="alt">or on ${esc(svcName(sub[0]))}</span>` : ""}`;
+    return `<a class="watch rent" href="${esc(rentURL(f))}" target="_blank" rel="noopener noreferrer">${esc(priced("Rent", f.rent))}</a>${sub ? `<span class="alt">or on ${esc(svcName(sub[0]))}</span>` : ""}`;
   }
   if (sub) return offerA(f, sub, "other", `On ${esc(svcName(sub[0]))}`);
-  if (f.buy) return `<a class="watch rent" href="${esc(jwLink(f))}" target="_blank" rel="noopener noreferrer">Buy £${f.buy[0].toFixed(2)}</a>`;
+  if (f.buy) return `<a class="watch rent" href="${esc(buyURL(f))}" target="_blank" rel="noopener noreferrer">${esc(priced("Buy", f.buy))}</a>`;
   if (f.cin) return `<span class="watch other">In cinemas</span>`;
-  if (f.added) return `<a class="watch other" href="${esc(jwLink(f))}" target="_blank" rel="noopener noreferrer">Check JustWatch</a>`;
-  return `<span class="watch none">Not streaming in the UK</span>`;
+  if (f.added) return `<a class="watch other" href="${esc(watchPage(f))}" target="_blank" rel="noopener noreferrer">Check JustWatch</a>`;
+  return `<span class="watch none">Not streaming ${esc(inPlace())}</span>`;
 }
 function factsHTML(f, full) {
   const bits = [];
   if (typeof f.im === "number") bits.push(`<span>IMDb <b>${f.im.toFixed(1)}</b></span>`);
+  else if (typeof f.v === "number") bits.push(`<span title="${plural(f.vc || 0, "vote")} on TMDB">TMDB <b>${f.v.toFixed(1)}</b></span>`);
   if (typeof f.rt === "number" && (full || wide())) bits.push(`<span>RT <b>${f.rt}%</b></span>`);
   if (f.rn) bits.push(`<span>${runtime(f.rn)}</span>`);
   if (f.lg) bits.push(`<span class="lang" title="Original language: subtitled">${esc(langName(f.lg))}</span>`);
@@ -627,8 +636,9 @@ function badgesHTML(f, a) {
   if (e.x) b.push(`<span class="badge">Passed</span>`);
   if (f.p && !isDone(e)) b.push(`<span class="badge pick">Start here</span>`);
   if (ui.wild.has(f.id)) b.push(`<span class="badge wild" title="Picked to test something the model hasn't learned yet">Wildcard</span>`);
-  if (f.added && !f.browse && !f.nh) b.push(`<span class="badge" title="Added from TMDB. Full UK availability arrives with tomorrow morning's refresh.">Added</span>`);
-  if (cfg.any) return b.join("");
+  if (f.added && !f.browse && !f.nh) b.push(`<span class="badge" title="Added from TMDB. Everywhere it streams arrives with tomorrow morning's refresh.">Added</span>`);
+  if (f.deep && (f.vc || 0) < 300) b.push(`<span class="badge deep" title="Fewer than 300 votes on TMDB: not many people have seen this">Deep cut</span>`);
+  if (noInfo()) return b.join("");
   if (isNewForYou(f)) b.push(`<span class="badge new">New on ${esc(ownName(f.nw[1]))}</span>`);
   if (a.leave && daysUntil(a.leave) <= SOON_DAYS) b.push(`<span class="badge leave">Leaves ${esc(shortDate(a.leave))}</span>`);
   if (f.cin && !a.tonight) b.push(`<span class="badge">In cinemas</span>`);
@@ -692,7 +702,7 @@ function rowHTML(f, opts) {
 /* ---------- The details sheet ---------- */
 /* Why a film on HBO Max isn't counted as yours: one of the newest films, which Basic with Ads leaves out. */
 function newestNoteHTML(f, a) {
-  if (owns("hbos") || a.own.length || !(f.o || []).some(o => o[0] === "hbos")) return "";
+  if (!isHome() || owns("hbos") || a.own.length || !(f.o || []).some(o => o[0] === "hbos")) return "";
   return `<p class="hint offers-note">Fresh from cinemas, so it isn’t in HBO Max Basic with Ads, the plan NOW and Sky include. ` +
     (owns("hbo") ? `HBO Max’s Standard with Ads upgrade adds films like this for £1 a month: in the HBO Max app, your profile, then Subscription.`
       : `It needs HBO Max Standard with Ads (£5.99 a month) or above.`) +
@@ -701,16 +711,16 @@ function newestNoteHTML(f, a) {
 function filmSheetHTML(f) {
   const e = eff(f.id), a = avail(f), done = isDone(e);
   const offers = [];
-  a.own.forEach(o => offers.push(`<li><a class="own" href="${esc(o[1] || jwLink(f))}" target="_blank" rel="noopener noreferrer">${esc(ownName(o[0]))}</a><small>${o[2] ? "until " + esc(shortDate(o[2])) : "yours"}</small></li>`));
-  a.free.forEach(o => offers.push(`<li><a href="${esc(o[1] || jwLink(f))}" target="_blank" rel="noopener noreferrer">${esc(svcName(o[0]))}</a><small>free${o[0] === "bbc" ? ", TV licence" : ""}${o[2] ? " until " + esc(shortDate(o[2])) : ""}</small></li>`));
+  a.own.forEach(o => offers.push(`<li><a class="own" href="${esc(offerURL(f, o))}" target="_blank" rel="noopener noreferrer">${esc(ownName(o[0]))}</a><small>${o[2] ? "until " + esc(shortDate(o[2])) : "yours"}</small></li>`));
+  a.free.forEach(o => offers.push(`<li><a href="${esc(offerURL(f, o))}" target="_blank" rel="noopener noreferrer">${esc(svcName(o[0]))}</a><small>free${o[0] === "bbc" ? ", TV licence" : ""}${o[2] ? " until " + esc(shortDate(o[2])) : ""}</small></li>`));
   a.other.forEach(o => {
-    const c = svcCost(o[0]), extra = o[0].startsWith("ch:") ? "Prime Video channel" : c.p ? `£${c.p.toFixed(2)} a month${o[0] === "hbos" ? (owns("hbo") ? " upgrade" : ", Standard with Ads") : ""}` : isFree(o[0]) ? "free" : "subscription";
-    offers.push(`<li><a href="${esc(o[1] || jwLink(f))}" target="_blank" rel="noopener noreferrer">${esc(svcName(o[0]))}</a><small>${esc(extra)}</small></li>`);
+    const c = svcCost(o[0]), extra = o[0].startsWith("ch:") ? "Prime Video channel" : c.p ? `£${c.p.toFixed(2)} a month${o[0] === "hbos" ? (owns("hbo") ? " upgrade" : ", Standard with Ads") : ""}` : isFree(o[0]) ? "free" : SVC[o[0]] && SVC[o[0]].lib ? "library card" : "subscription";
+    offers.push(`<li><a href="${esc(offerURL(f, o))}" target="_blank" rel="noopener noreferrer">${esc(svcName(o[0]))}</a><small>${esc(extra)}</small></li>`);
   });
-  if (f.rent) offers.push(`<li>${f.rent[2] ? `<a href="${esc(f.rent[2])}" target="_blank" rel="noopener noreferrer">Rent on ${esc(f.rent[1] || "store")}</a>` : "Rent"}<small>£${f.rent[0].toFixed(2)}</small></li>`);
-  if (f.buy) offers.push(`<li>Buy on ${esc(f.buy[1] || "store")}<small>£${f.buy[0].toFixed(2)}</small></li>`);
+  if (f.rent) offers.push(`<li><a href="${esc(rentURL(f))}" target="_blank" rel="noopener noreferrer">Rent on ${esc(f.rent[1] || "a store")}</a><small>${f.rent[0] ? pounds(f.rent[0]) : "rental"}</small></li>`);
+  if (f.buy) offers.push(`<li><a href="${esc(buyURL(f))}" target="_blank" rel="noopener noreferrer">Buy on ${esc(f.buy[1] || "a store")}</a><small>${f.buy[0] ? pounds(f.buy[0]) : "to keep"}</small></li>`);
   if (!offers.length) offers.push(f.gone ? `<li>No longer in the daily pool. Check JustWatch for where it streams now.</li>`
-    : f.added ? `<li>Nothing listed yet. Tomorrow morning’s refresh checks every UK service.</li>` : `<li>Not streaming, rentable or in cinemas in the UK right now</li>`);
+    : f.added ? `<li>Nothing listed yet. Tomorrow morning’s refresh checks every service.</li>` : `<li>Not streaming or for rent ${esc(inPlace())} right now</li>`);
   const tags = [...(f.tg || []).map(t => [t, 0]), ...(f.ta || []).map(t => [t, 1])].map(([t, auto]) => {
     const v = M.aff.get("t:" + t) || 0;
     return `<button type="button" class="tag${auto ? " auto" : ""}${v > 0.3 ? " pos" : v < -0.3 ? " neg" : ""}" data-act="tag" data-key="t:${esc(t)}" title="${auto ? "Auto-tagged. " : ""}Your affinity ${v >= 0 ? "+" : ""}${v.toFixed(2)}. Tap to see more like it.">${esc(TAGS[t] || t)}</button>`;
@@ -719,7 +729,7 @@ function filmSheetHTML(f) {
     .sort((x, y) => (sig(eff(y.id)) || 0) - (sig(eff(x.id)) || 0) || y._T - x._T).slice(0, 8)
     .map(s => { const se = eff(s.id); return `<button type="button" data-act="openid" data-id2="${esc(s.id)}">${esc(s.t)} <span class="${se.s ? "r" : ""}">${se.s ? se.s + "/10" : cold() ? esc(s.y || "") : s._m + "%"}</span></button>`; }).join("");
   const meta = [];
-  if (e.s) meta.push(`<dt>Your rating</dt><dd><b class="${scoreClass(e.s)}">${e.s}/10</b> ${esc(SCORE_WORD[e.s])}<small>${e.src === "profile" ? " · imported profile rating" : e.t ? " · " + esc(new Date(e.t).toLocaleDateString("en-GB", {day: "numeric", month: "short", year: "numeric"})) : ""}</small></dd>`);
+  if (e.s) meta.push(`<dt>Your rating</dt><dd><b class="${scoreClass(e.s)}">${e.s}/10</b> ${esc(SCORE_WORD[e.s])}<small>${e.src === "profile" ? " · imported profile rating" : e.t ? " · " + esc(new Date(e.t).toLocaleDateString(LOC(), {day: "numeric", month: "short", year: "numeric"})) : ""}</small></dd>`);
   if ((f.dir || []).length) meta.push(`<dt>Director</dt><dd>${f.dir.map(d => `<button type="button" class="tag" data-act="dir" data-key="${esc(d)}" title="Only films by ${esc(d)}">${esc(d)}</button>`).join(" ")}</dd>`);
   if (f.lg) meta.push(`<dt>Language</dt><dd>${esc(langName(f.lg))}, subtitled</dd>`);
   if (f.ot) meta.push(`<dt>Original title</dt><dd>${esc(f.ot)}</dd>`);
@@ -728,9 +738,9 @@ function filmSheetHTML(f) {
   if (f.rn) meta.push(`<dt>Runtime</dt><dd>${runtime(f.rn)}</dd>`);
   if (typeof f.rt === "number") meta.push(`<dt>Rotten Tomatoes</dt><dd>${f.rt}%</dd>`);
   if (f.aka) meta.push(`<dt>Also</dt><dd>${esc(f.aka)}</dd>`);
-  const links = [`<a href="${esc(jwLink(f))}" target="_blank" rel="noopener noreferrer">JustWatch</a>`];
+  const links = f.jw || !tidOf(f) ? [`<a href="${esc(jwLink(f))}" target="_blank" rel="noopener noreferrer">JustWatch</a>`] : [];
   if (/^tt\d{5,10}$/.test(f.imdb || "")) links.push(`<a href="https://www.imdb.com/title/${esc(f.imdb)}/" target="_blank" rel="noopener noreferrer">IMDb</a>`, `<a href="https://letterboxd.com/imdb/${esc(f.imdb)}/" target="_blank" rel="noopener noreferrer">Letterboxd</a>`);
-  if (Number.isInteger(f.tm)) links.push(`<a href="https://www.themoviedb.org/movie/${f.tm}" target="_blank" rel="noopener noreferrer">TMDB</a>`);
+  if (Number.isInteger(tidOf(f))) links.push(`<a href="https://www.themoviedb.org/movie/${tidOf(f)}" target="_blank" rel="noopener noreferrer">TMDB</a>`);
   links.push(`<a href="https://www.youtube.com/results?search_query=${encodeURIComponent(f.t + " " + (f.y || "") + " trailer")}" target="_blank" rel="noopener noreferrer">Trailer</a>`);
   const pct = n => (n >= 0 ? "+" : "−") + Math.abs(n).toFixed(2);
   const r = done ? null : reasons(f);
@@ -753,7 +763,7 @@ function filmSheetHTML(f) {
       <span class="fs-more">${typeof planBtnHTML === "function" && !done && !f.nh ? planBtnHTML(f) : ""}${typeof shareBtnHTML === "function" ? shareBtnHTML(f) : ""}</span></div>
     ${f.w ? `<p class="fs-pitch">${esc(f.w)}</p>` : ""}
     ${f.d ? `<h4>Synopsis</h4><p>${esc(f.d)}</p>` : !f.w ? `<h4>Synopsis</h4><p class="hint">No synopsis saved for this one.</p>` : ""}
-    ${cfg.any ? "" : `<h4>Where to watch in the UK</h4><ul class="offers">${offers.join("")}</ul>${newestNoteHTML(f, a)}`}
+    ${noInfo() ? "" : `<h4>Where to watch ${esc(inPlace())}</h4><ul class="offers">${offers.join("")}</ul>${newestNoteHTML(f, a)}`}
     ${done || f.nh || cold() ? "" : `<h4>Why ${f._m}%</h4>${why ? `<p class="why">${why}</p>` : ""}
       <div class="calc"><span>Taste fit</span><b>${pct(f._fit)}</b><span>Similar films you rated</span><b>${pct(f._nb)}</b><span>Critics</span><b>${pct(f._q)}</b><span>Score</span><b>${pct(f._T)}</b></div>`}
     <h4>Tags</h4><div class="tagrow">${tags || '<span class="hint">None yet</span>'}</div>
@@ -801,19 +811,19 @@ function dlgClosed() {
 function renderTonight() {
   const box = $("tonight"), phrase = servicesPhrase();
   const lab = (sub, roll) => `<div class="lab"><h2><i class="rec" aria-hidden="true"></i>Watch tonight</h2>${roll ? `<button type="button" class="act quiet roll" data-act="roll" title="Another pick (r)">Another</button>` : ""}<p class="sub">${sub}</p></div>`;
-  if (!phrase && !cfg.any) {
+  if (!phrase && !noInfo()) {
     box.innerHTML = lab(`Tell the Dread List which services you pay for, and this picks the best unseen film you can watch right now.`) +
       `<p class="none"><button type="button" class="btn" data-set-open="services">Pick your services</button> <button type="button" class="linkish" data-act="anywhere">I don’t need streaming info</button></p>`;
     return;
   }
   const change = `<button type="button" class="linkish" data-set-open="services">Change</button>`;
-  const pool = FILMS.filter(f => isCandidate(f) && passes(f, {basic: true}) && (cfg.any || avail(f).tonight)).sort(SORTS.match);
+  const pool = FILMS.filter(f => isCandidate(f) && passes(f, {basic: true}) && (noInfo() || avail(f).tonight)).sort(SORTS.match);
   const what = cold() ? "A good place to start" : "Your best unseen match";
-  if (cfg.any) { if (!pool.length) { box.innerHTML = lab("Your best unseen match.") + `<p class="none">Nothing unseen fits your filters.</p>`; return; } }
+  if (noInfo()) { if (!pool.length) { box.innerHTML = lab("Your best unseen match.") + `<p class="none">Nothing unseen fits your filters.</p>`; return; } }
   else if (!pool.length) { box.innerHTML = lab(`Your best unseen match on ${esc(phrase)}. ${change}`) + `<p class="none">Nothing unseen is on your services right now.</p>`; return; }
   const top = pool.slice(0, 6), f = top[ui.roll % top.length], a = avail(f);
   if (inApp()) tellTonight(pool);
-  box.innerHTML = lab(cfg.any ? what + "." : `${what} on ${esc(phrase)}. ${change}`, top.length > 1) +
+  box.innerHTML = lab(noInfo() ? what + "." : `${what} on ${esc(phrase)}. ${change}`, top.length > 1) +
     `<div class="film-lite" data-id="${esc(f.id)}">
       <button type="button" class="tpst" data-act="open" tabindex="-1" aria-hidden="true">${posterHTML(f, "", 92, 138)}</button>
       <div class="tbody">
@@ -830,7 +840,7 @@ function tellTonight(pool) {
   const planned = typeof plannedTonight === "function" ? plannedTonight() : null;
   const films = [...new Set([planned, ...pool.slice(0, 5)].filter(Boolean))].slice(0, 5).map(f => {
     const a = avail(f), at = a.own[0] || a.free[0];
-    return {id: f.id, t: f.t, y: f.y || 0, m: cold() ? 0 : f._m || 0, on: at && !cfg.any ? ownName(at[0]) : "", w: f.w || f.d || "", p: posterSrc(f, true) || ""};
+    return {id: f.id, t: f.t, y: f.y || 0, m: cold() ? 0 : f._m || 0, on: at && !noInfo() ? ownName(at[0]) : "", w: f.w || f.d || "", p: posterSrc(f, true) || ""};
   });
   const key = JSON.stringify(films);
   if (key !== toldTonight) { toldTonight = key; tellApp({type: "tonight", films}); }
@@ -852,16 +862,28 @@ function renderWarm() {
       <button type="button" class="btn ghost" data-act="import">Import from Letterboxd or IMDb</button></div>`;
 }
 function renderStrips() {
-  if (cfg.any) { $("strips").innerHTML = ""; return; }
+  if (noInfo()) { $("strips").innerHTML = ""; return; }
   const c = FILMS.filter(f => isCandidate(f) && passes(f, {basic: true}));
-  const fresh = c.filter(isNewForYou).sort(SORTS.match).slice(0, 8);
-  const leaving = c.map(f => [f, avail(f).leave]).filter(([, l]) => l && daysUntil(l) <= SOON_DAYS).sort((x, y) => y[0]._T - x[0]._T).slice(0, 8);
+  const best = (test, n = 8) => c.filter(test).sort(SORTS.match).slice(0, n);
   const li = (f, when, soon) => `<li><button type="button" data-act="openid" data-id2="${esc(f.id)}" aria-haspopup="dialog">${posterHTML(f, "", 56, 84)}${cold() ? "" : `<span class="mm ${matchClass(f._m)}">${f._m}%</span>`}<span class="st">${esc(f.t)}<small>${esc(f.y || "")}</small></span><span class="when${soon ? " soon" : ""}">${esc(when)}</span></button></li>`;
+  const strip = (h, sub, items, none) => `<section class="strip"><h2>${h}</h2><p class="sub">${sub}</p>${items.length ? `<ol>${items.join("")}</ol>` : `<p class="empty">${none}</p>`}</section>`;
+  const on = f => { const a = avail(f), o = a.own[0] || a.free[0]; return o ? ownName(o[0]) : ""; };
+  const fresh = best(isNewForYou).map(f => li(f, `${ownName(f.nw[1])}, ${shortDate(f.nw[0])}`));
+  const isNew = () => strip("New on your services", "Added in the last two weeks", fresh, `Nothing new ${cold() ? "" : "that fits you "}this fortnight.`);
+  const out = [];
+  if (isHome()) {
+    const leaving = c.map(f => [f, avail(f).leave]).filter(([, l]) => l && daysUntil(l) <= SOON_DAYS).sort((x, y) => y[0]._T - x[0]._T).slice(0, 8);
+    out.push(isNew(), strip("Leaving soon", "Last chance on your services", leaving.map(([f, l]) => li(f, `Leaves ${shortDate(l)}`, daysUntil(l) <= 7)), "Nothing you’d want is leaving this month."));
+  } else {
+    // Leaving dates are only in the UK's data. Elsewhere, what's free and what few people have seen fill the row.
+    if (fresh.length) out.push(isNew());
+    const free = cfg.free ? best(f => !avail(f).own.length && avail(f).free.length) : [];
+    if (free.length) out.push(strip("Free tonight", "No subscription needed", free.map(f => li(f, on(f)))));
+    const deep = out.length < 2 ? best(f => f.deep && (f.vc || 0) < 1000 && avail(f).tonight) : [];
+    if (deep.length) out.push(strip("Deep cuts", "Lesser-known, and on tonight", deep.map(f => li(f, on(f)))));
+  }
   $("strips").classList.toggle("nomm", cold());
-  $("strips").innerHTML = `<section class="strip"><h2>New on your services</h2><p class="sub">Added in the last two weeks</p>
-      ${fresh.length ? `<ol>${fresh.map(f => li(f, `${ownName(f.nw[1])}, ${shortDate(f.nw[0])}`)).join("")}</ol>` : `<p class="empty">Nothing new ${cold() ? "" : "that fits you "}this fortnight.</p>`}</section>
-    <section class="strip"><h2>Leaving soon</h2><p class="sub">Last chance on your services</p>
-      ${leaving.length ? `<ol>${leaving.map(([f, l]) => li(f, `Leaves ${shortDate(l)}`, daysUntil(l) <= 7)).join("")}</ol>` : `<p class="empty">Nothing you’d want is leaving this month.</p>`}</section>`;
+  $("strips").innerHTML = out.join("");
 }
 /* ---------- Search and filters (For you and the Watchlist) ----------
    One search box for titles, directors and tags, with suggestions; filter buttons underneath. Where to watch opens a
@@ -870,19 +892,20 @@ const GORE_OPTS = [["any", "Any gore"], ["H", "Gore ≤ high"], ["M", "Gore ≤ 
 const LEN_OPTS = [["any", "Any length"], ["100", "Under 100 min"]];
 const LANG_OPTS = [["0", "Any language"], ["1", "English only"]];
 const SORT_OPTS = [["match", "Best match"], ["imdb", "IMDb score"], ["rt", "RT score"], ["new", "Newest"], ["short", "Shortest"], ["leaving", "Leaving soon"]];
+const sortOpts = () => SORT_OPTS.filter(o => o[0] !== "leaving" || (isHome() && !cfg.any));  // only the UK's data has leaving dates
 const RSORT_OPTS = [["recent", "Recently rated"], ["high", "Highest first"], ["low", "Lowest first"], ["az", "A–Z"], ["year", "Newest film"]];
 /* Service tokens: Watch tonight, each service you pay for (NOW and HBO Max as one, and HBO Max's plans as one), Free
    and Rent. */
 function svcTokens() {
-  const own = OWNABLE.filter(owns), now = own.includes("nowe"), std = own.includes("hbos");
+  const own = OWNABLE.filter(owns), now = isHome() && own.includes("nowe"), std = own.includes("hbos");
   const hbo = std ? "hbo|hbos" : "hbo", plan = std ? "with the newest films" : "Basic with Ads";
   const toks = [["tonight", "Watch tonight", "On the services you pay for, or free"]];
   own.forEach(k => {
     if (k === "hbos" || (now && k === "nowe" && own.includes("hbo"))) return;
-    toks.push(k === "hbo" ? (now ? [hbo + "|nowe", "NOW & HBO Max", `NOW Entertainment, and HBO Max ${plan}`] : [hbo, "HBO Max", std ? "Every film on it" : "Basic with Ads"])
+    toks.push(k === "hbo" ? (now ? [hbo + "|nowe", "NOW & HBO Max", `NOW Entertainment, and HBO Max ${plan}`] : [hbo, "HBO Max", !isHome() ? "Yours" : std ? "Every film on it" : "Basic with Ads"])
       : [k, SVC[k].n, "Yours"]);
   });
-  toks.push(["free", "Free", "BBC iPlayer, Channel 4, ITVX, My5, Tubi and more"], ["rent", "Rent", "Not on your services, but rentable"]);
+  toks.push(["free", "Free", freeNames(5)], ["rent", "Rent", "Not on your services, but rentable"]);
   return toks;
 }
 function tokName(k) {
@@ -917,11 +940,11 @@ function barHTML() {
   return `<div class="sq">${SEARCH_ICON}<input type="search" id="q" placeholder="Search films, directors, subgenres" value="${esc(ui.q)}" aria-label="Search films, directors and subgenres" autocomplete="off" spellcheck="false" enterkeyhint="search" aria-autocomplete="list" aria-controls="suggest">
       <div class="suggest" id="suggest" hidden></div></div>
     <div class="pills" role="group" aria-label="Filters and sort">
-      ${cfg.any ? "" : `<button type="button" class="pill${ui.svc.size ? " on" : ""}" data-sheet="where" aria-haspopup="dialog">${esc(whereLabel())}</button>`}
+      ${noInfo() ? "" : `<button type="button" class="pill${ui.svc.size ? " on" : ""}" data-sheet="where" aria-haspopup="dialog">${esc(whereLabel())}</button>`}
       ${pillSelect("fGore", "Gore", GORE_OPTS, ui.gore, "any")}
       ${pillSelect("fLen", "Length", LEN_OPTS, ui.len, "any")}
       ${pillSelect("fLang", "Language", LANG_OPTS, cfg.en ? "1" : "0", "0")}
-      ${pillSelect("sort", "Sort", SORT_OPTS, ui.sort, "match")}
+      ${pillSelect("sort", "Sort", sortOpts(), ui.sort, "match")}
     </div>
     <p class="count" id="count"></p>`;
 }
@@ -963,7 +986,7 @@ function whereSheetHTML() {
       ${toks.map(([k, l, t]) => opt(k, l, t)).join("")}${extra.map(k => opt(k, tokName(k), "", true)).join("")}
     </div>
     <div class="more-svc">${moreSvcHTML(fixedKeys)}</div>
-    <div class="sheet-foot"><button type="button" class="btn" data-close>Show ${plural(n, "film")}</button><button type="button" class="linkish" data-set-open="services">Change the services you pay for</button></div>`;
+    <div class="sheet-foot"><button type="button" class="btn" data-close>Show ${plural(n, "film")}</button><button type="button" class="linkish" data-set-open="services">Change your services or country</button></div>`;
 }
 function openSheet(kind) {
   ui.sheet = kind;
@@ -1013,7 +1036,7 @@ function renderWant(keepBar) {
   $("count").innerHTML = `<span>${list.length === all.length ? `${all.length} film${all.length === 1 ? "" : "s"} on your watchlist` : `${list.length} of ${all.length} on your watchlist`}</span>` + (all.length > 1 ? `<a class="linkish" href="/#plan">Plan your nights</a>` : "") + chipsHTML();
   if (!all.length) { $("listWant").innerHTML = `<p class="empty">Tap Want on anything in For you and it lands here, ranked by match and grouped by where you can watch it.</p>`; return; }
   if (!list.length) { $("listWant").innerHTML = `<p class="empty">Nothing on your watchlist matches these filters.</p>`; return; }
-  if (cfg.any) { $("listWant").innerHTML = list.map(f => rowHTML(f)).join(""); return; }
+  if (noInfo()) { $("listWant").innerHTML = list.map(f => rowHTML(f)).join(""); return; }
   const groups = [["Watch tonight", f => avail(f).tonight], ["Rent", f => !avail(f).tonight && f.rent], ["On other services", f => !avail(f).tonight && !f.rent && avail(f).other.length], ["Not streaming", () => true]];
   const seen = new Set();
   $("listWant").innerHTML = groups.map(([name, test]) => {
@@ -1098,24 +1121,24 @@ function renderTaste() {
   $("taste").innerHTML = `
     <div class="stats">
       <div><b>${rated.length}</b><span>rated</span></div><div><b>${avg}</b><span>average score</span></div><div><b>${wants}</b><span>wanted</span></div><div><b>${passed}</b><span>passed</span></div>
-      <div><b>${FILMS.filter(f => !f.gone && !f.added).length.toLocaleString("en-GB")}</b><span>films in the pool</span></div><div><b>${tonight}</b><span>unseen, watch tonight</span></div>
+      <div><b>${FILMS.filter(f => !f.gone && !f.added).length.toLocaleString("en-GB")}</b><span>films ranked for you</span></div><div><b>${tonight}</b><span>unseen, watch tonight</span></div>
     </div>
     <div class="taste-grid">
       <section><h2>What pulls you in</h2><p>Learned from your ratings, wants and passes. Tap one to filter For you by it.</p>${pos.length ? barsHTML(pos, 2) : `<p class="hint">Rate a few films to see this.</p>`}</section>
       <section><h2>What pushes you away</h2><p>Negative affinity. These sink films down the list rather than hiding them.</p>${neg.length ? barsHTML(neg, 2) : `<p class="hint">Nothing yet. Pass on or score a few films low.</p>`}
         <h2 class="gap">Gore tolerance</h2><p>Your affinity for each gore level. Extreme starts slightly negative until your own ratings say otherwise.</p>${barsHTML(gore, 2)}</section>
     </div>
-    <section class="taste-plan"${cfg.any ? " hidden" : ""}><h2>Rotate in this month</h2><p class="sub">Your best unseen matches that aren’t on your services, and the cheapest single subscription that unlocks most of them. Cancel after a month, then rotate.</p>
+    <section class="taste-plan"${noInfo() ? " hidden" : ""}><h2>Rotate in this month</h2><p class="sub">Your best unseen matches that aren’t on your services, and the ${isHome() ? "cheapest single" : "one"} subscription that unlocks most of them. Cancel after a month, then rotate.</p>
       ${plan.length ? `<ol class="plan">${plan.map(p => {
         const s = svcCost(p.k);
         return `<li><h3>${esc(svcName(p.k))}<span>${s.p ? `£${s.p.toFixed(2)} a month` : p.k.startsWith("ch:") ? "Prime Video channel" : ""}${s.note ? `, ${esc(s.note)}` : ""}</span></h3>
           <p>${cold() ? `${p.fs.length} of our top picks` : `${p.fs.length} of your top unseen matches, average ${Math.round(p.fs.reduce((x, f) => x + f._m, 0) / p.fs.length)}%`}: <span class="films">${p.fs.slice(0, 6).map(f => esc(f.t)).join(", ")}${p.fs.length > 6 ? "…" : ""}</span></p></li>`;
       }).join("")}</ol>` : `<p class="hint">Everything you’d want is already on your services or free.</p>`}
-      <p class="sub">Prices checked November 2026.</p></section>
+      ${isHome() ? `<p class="sub">Prices checked November 2026.</p>` : ""}</section>
     <div class="how">
       <p><b>How the recommendations work.</b> Every film is a bag of features: subgenre tags (hand-picked, from Wikidata and from the synopsis), director, decade, where it’s from, whether it’s subtitled, gore level and length. Each button you press is a signal: scores run from −2.5 for a 1 (Hated) through −0.5 for a 5 (Meh) and +1 for a 7 (Liked) to +2.5 for a 10 (Favourite); Want is +0.6 and Pass −1. Your affinity for a feature is the average signal across films that have it, pulled toward zero until there’s enough evidence.</p>
       <p>A film’s score adds up its feature affinities, a boost when JustWatch lists it as similar to something you rated, and a small nudge from IMDb and Rotten Tomatoes. Every seventh slot is a wildcard: a well-reviewed film built from features you haven’t rated yet, so the model keeps learning instead of narrowing.</p>
-      <p>The pool rebuilds every morning from JustWatch UK: popular, trending and newly added horror, everything near films people chose to share (Settings, Help grow the pool), films people added from TMDB, and the hand-picked list. ${FILMS.filter(f => f.cur).length} films are hand-picked. <a href="/about">More about the Dread List</a></p>
+      <p>The pool rebuilds every morning: popular, trending and newly added horror, everything near films people chose to share (Settings, Help grow the pool), films people added, the hand-picked list, and a few thousand deep cuts from TMDB. ${FILMS.filter(f => f.cur).length} films are hand-picked. <a href="/about">More about the Dread List</a></p>
     </div>`;
   document.querySelectorAll("#taste .trk i").forEach(i => i.style.setProperty("--w", i.dataset.w));
 }
@@ -1129,6 +1152,7 @@ function counts() {
   if (typeof renderNote === "function") renderNote();
 }
 function refresh(opts) {
+  if (FILMS.length && !where.busy && hereCC() !== where.cc) goPlace();
   if (FILMS.length) { topUpSnaps(); if (adoptGone()) buildDirs(); }
   learn();
   scoreAll();
@@ -1137,7 +1161,29 @@ function refresh(opts) {
   if (ui.film && $("filmDlg").open) renderFilmSheet();
   if (ui.sheet && $("sheet").open) renderSheet();
 }
+/* A redraw puts a view's own form fields back to how they started, and drops the focus. Put back whatever someone was
+   part-way through typing, and the button they were on. */
+function keepPlace(draw) {
+  const main = document.querySelector("main"), at = document.activeElement, was = [];
+  const row = at && at.closest && main.contains(at) ? at.closest("[data-id]") : null;
+  for (const i of main.querySelectorAll("input[id]:not([type=checkbox]):not([type=file])")) if (i === at || (i.value && i.value !== i.defaultValue)) was.push([i, i.value, i === at, i.selectionStart, i.selectionEnd]);
+  const again = at && main.contains(at) ? (at.id ? "#" + CSS.escape(at.id) : row && at.dataset.act ? `.view:not([hidden]) [data-id="${CSS.escape(row.dataset.id)}"] [data-act="${CSS.escape(at.dataset.act)}"]` : "") : "";
+  draw();
+  for (const [old, v, on, a, b] of was) {
+    const i = $(old.id);
+    if (!i || i === old) continue;
+    if (v) i.value = v;
+    if (on) { i.focus({preventScroll: true}); try { i.setSelectionRange(a, b); } catch (e) { /* dates and numbers have no caret */ } }
+  }
+  if (again && !document.contains(at) && document.activeElement === document.body) { const el = document.querySelector(again); if (el) el.focus({preventScroll: true}); }
+}
+/* More has arrived in the background. Redraw, unless that would shuffle a list someone is part-way down. */
+function joinIn() {
+  if (["for", "want", "browse"].includes(ui.view) && window.scrollY > 300) { learn(); scoreAll(); counts(); }
+  else refresh({keepBar: true});
+}
 function renderView(opts) {
+  if (opts && opts.keepBar && !opts.placed) { keepPlace(() => renderView(Object.assign({}, opts, {placed: 1}))); return; }
   const v = ui.view, keep = !!(opts && opts.keepBar);
   document.querySelectorAll(".view").forEach(s => { s.hidden = s.id !== "view-" + v; });
   document.querySelectorAll(".tabs a").forEach(a => a.setAttribute("aria-current", a.dataset.view === v ? "page" : "false"));
@@ -1179,7 +1225,9 @@ function route() {
   refresh({keepScroll: false});
   window.scrollTo(0, 0);
   // A shared link to one film (/#film=<id>) opens its details over For you.
-  if (film) { if (BY.has(film) || ALIAS.has(film)) openFilm(film); else toast("That film isn’t in the Dread List any more."); }
+  const known = () => BY.has(film) || ALIAS.has(film);
+  if (film && known()) openFilm(film);
+  else if (film) loadMore().then(() => { if (known()) openFilm(film); else toast("That film isn’t in the Dread List any more."); });
 }
 /* Go to a view from anywhere, including from a profile page (a different path) without reloading. */
 function go(hash) {
@@ -1411,17 +1459,31 @@ function setCfg(patch, rebar) {
   fillSettings();
   refresh({keepBar: !rebar});
 }
+/* The services to list for ticking: all of the UK's, and elsewhere the biggest dozen or so, with the rest folded away. */
+function topServices() {
+  if (isHome() || OWNABLE.length <= 14) return [OWNABLE, []];
+  const top = new Set(OWNABLE.slice(0, 12)), big = OWNABLE.slice(12).sort((a, b) => SVC[b].films - SVC[a].films);
+  big.slice(0, 2).concat(OWNABLE.filter(owns)).forEach(k => top.add(k));
+  return [OWNABLE.filter(k => top.has(k)), big.filter(k => !top.has(k))];
+}
 function applyTheme() {
   if (cfg.theme === "auto") delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = cfg.theme;
   tellApp({type: "theme", v: cfg.theme});
 }
 function fillSettings() {
-  // Built once, then only ticked and unticked, so a switch keeps its focus and animation as you use it.
+  // Built once for each country, then only ticked and unticked, so a switch keeps its focus and animation as you use it.
   if (!$("svcChecks").children.length) {
-    $("svcChecks").innerHTML = OWNABLE.map(k => `<label class="sw${k === "hbos" ? " sub" : ""}"><span>${svcLabelHTML(k, true)}</span><input type="checkbox" class="tog" data-svc="${k}"></label>`).join("");
-    $("flagChecks").innerHTML = Object.entries(FLAGS).map(([k, l]) => `<label class="sw"><span>${esc(l)}</span><input type="checkbox" class="tog" data-flag="${k}"></label>`).join("");
+    const row = k => `<label class="sw${k === "hbos" ? " sub" : ""}"><span>${svcLabelHTML(k, true)}</span><input type="checkbox" class="tog" data-svc="${esc(k)}"></label>`;
+    const [first, rest] = topServices();
+    $("svcChecks").innerHTML = first.map(row).join("") + (rest.length ? `<details class="more-own"><summary>${plural(rest.length, "more service")}</summary>${rest.map(row).join("")}</details>` : "");
+    $("svcChecks").hidden = !OWNABLE.length;
+    $("svcHint").hidden = !isHome();
+    $("freeNames").textContent = freeNames(9);
+    fillCountries();
   }
+  if (!$("flagChecks").children.length) $("flagChecks").innerHTML = Object.entries(FLAGS).map(([k, l]) => `<label class="sw"><span>${esc(l)}</span><input type="checkbox" class="tog" data-flag="${k}"></label>`).join("");
+  if ($("cfgCc").options.length) $("cfgCc").value = cfg.cc || "";
   document.querySelectorAll("#svcChecks [data-svc]").forEach(i => { i.checked = !!cfg.svc[i.dataset.svc]; });
   document.querySelectorAll("#flagChecks [data-flag]").forEach(i => { i.checked = !!cfg.hide[i.dataset.flag]; });
   $("cfgFree").checked = !!cfg.free;
@@ -1432,7 +1494,7 @@ function fillSettings() {
   const nSvc = OWNABLE.filter(k => owns(k) && k !== "hbos").length, nHide = Object.values(cfg.hide).filter(Boolean).length;
   const sum = {
     account: acct.user ? "@" + acct.user.handle : acct.server === false ? "This browser only" : "Not signed in",
-    services: cfg.any ? "Streaming info off" : nSvc ? `${plural(nSvc, "service")}${cfg.free ? " + free TV" : ""}` : cfg.free ? "Free TV only" : "None picked",
+    services: cfg.any ? "Streaming info off" : where.none ? "No info for " + ccName(where.cc) : (isHome() && !cfg.cc ? "" : ccName(where.cc) + ": ") + (nSvc ? `${plural(nSvc, "service")}${cfg.free ? " + free TV" : ""}` : cfg.free ? "Free TV only" : "None picked"),
     content: [nHide ? `Hiding ${nHide} flag${nHide === 1 ? "" : "s"}` : "", cfg.en ? "English only" : ""].filter(Boolean).join(" · ") || "Nothing hidden",
     look: {auto: "Match device", dark: "Dark", light: "Light"}[cfg.theme] || "Match device"
   };
@@ -1476,6 +1538,7 @@ function wireSettings() {
     else if (t.dataset.flag) setCfg({hide: Object.assign({}, cfg.hide, {[t.dataset.flag]: t.checked ? 1 : 0})});
     else if (t.id === "cfgFree") setCfg({free: t.checked ? 1 : 0});
     else if (t.id === "cfgAny") { ui.svc = new Set(); if (ui.sort === "leaving") ui.sort = "match"; setCfg({any: t.checked ? 1 : 0}, true); }
+    else if (t.id === "cfgCc") setCfg({cc: t.value});
     else if (t.id === "cfgEn") setCfg({en: t.checked ? 1 : 0}, true);
     else if (t.id === "importFile" && t.files && t.files[0]) importFile(t.files[0]);
   });
@@ -1520,15 +1583,17 @@ function merge(a, b) {
    The page loads its film data and asks the server who you are at the same time. Signed in, your list comes from your
    account (cached in this browser for speed); otherwise it lives in this browser. On GitHub Pages or offline there is
    no server, and the page works as before, browser-only. */
-const timeNow = () => new Date().toLocaleTimeString("en-GB", {hour: "2-digit", minute: "2-digit"});
+const timeNow = () => new Date().toLocaleTimeString(LOC(), {hour: "2-digit", minute: "2-digit"});
 async function boot() {
   applyTheme();
   wire();
   store.del("dread.sync.v1"); // the first version's per-browser token, long unused
-  const dataP = fetch("/data.json", {cache: "no-cache"}).then(res => { if (!res.ok) throw new Error(String(res.status)); return res.json(); });
+  const placeP = loadPlace(hereCC());
   const acctP = initAccount();
   try {
-    prepare(await dataP);
+    const p = await placeP;
+    setPlace(p);
+    prepare(p.films);
   } catch (e) {
     $("boot").textContent = "The film data didn’t load. Check your connection and refresh the page.";
     return;
@@ -1536,14 +1601,21 @@ async function boot() {
   await acctP;
   cfg = state.cfg;
   applyTheme();
+  // The account may have picked another country than this connection suggests.
+  if (hereCC() !== where.cc) { try { const p = await loadPlace(hereCC()); setPlace(p); prepare(p.films); } catch (e) { /* stay with the first */ } }
   if (ALIAS.size && migrateAliases()) { adoptGone(); buildDirs(); }
   $("boot").remove();
-  const when = DATA_CHECKED && !isNaN(DATA_CHECKED) ? DATA_CHECKED.toLocaleString("en-GB", {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}) : "unknown";
-  $("source").textContent = `UK availability, prices and scores from JustWatch, refreshed every morning (last check ${when}). Subgenres from Wikidata. Gore marked ~ is estimated from the certificate and synopsis. BBC iPlayer needs a TV licence.`;
+  showSource();
   await afterBoot();
   route();
   startSync();
   // Works offline from the second visit. Private windows and some hardened browsers don't allow it, which is fine.
-  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
+    navigator.serviceWorker.ready.then(r => r.active && r.active.postMessage({keep: isHome() ? ["/data.json"] : ["/pool.json", `/where/${where.cc}.json`]})).catch(() => {});
+  }
+  // The deep cuts can wait until the page has settled, and stay away on connections set to save data, unless your plan needs them.
+  if ((cfg.plan || []).some(([, id]) => !BY.has(id) && !ALIAS.has(id))) loadMore();
+  else if (!(navigator.connection && navigator.connection.saveData)) (window.requestIdleCallback || (f => setTimeout(f, 1200)))(() => loadMore(), {timeout: 4000});
 }
 document.addEventListener("DOMContentLoaded", boot, {once: true});

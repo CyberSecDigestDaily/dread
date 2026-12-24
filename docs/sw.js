@@ -1,11 +1,18 @@
 /* Dread List service worker: keeps the app working without a connection. The network always comes first, so nobody
    gets a stale version; the last good copy is only used when the network fails. Posters keep a small cache of their
    own. Accounts, sync and anything else under /api/ are never stored (except film posters). */
-const CACHE = "dread-v1", POSTERS = "dread-posters-v1", MAX_POSTERS = 500;
-const SHELL = ["/", "/style.css", "/app.js", "/account.js", "/together.js", "/find.js", "/browse.js", "/extras.js", "/import.js", "/plan.js",
-  "/favicon.svg", "/manifest.webmanifest", "/data.json", "/fonts/vt323-latin-400-normal.woff2", "/fonts/ibm-plex-sans-latin-400-normal.woff2",
+const CACHE = "dread-v2", POSTERS = "dread-posters-v1", MAX_POSTERS = 500;
+const SHELL = ["/", "/style.css", "/app.js", "/where.js", "/account.js", "/together.js", "/find.js", "/browse.js", "/extras.js", "/import.js", "/plan.js",
+  "/favicon.svg", "/manifest.webmanifest", "/fonts/vt323-latin-400-normal.woff2", "/fonts/ibm-plex-sans-latin-400-normal.woff2",
   "/fonts/ibm-plex-sans-latin-500-normal.woff2", "/fonts/ibm-plex-sans-latin-600-normal.woff2"];
 
+/* Film data: the country's files, kept as they're used, and the main ones when the page says which it needs. */
+const DATA = /^\/((data|pool|more|lines|links)\.json|where\/([A-Z]{2}|index)\.json)$/;
+
+self.addEventListener("message", e => {
+  const paths = ((e.data && e.data.keep) || []).filter(p => typeof p === "string" && DATA.test(p));
+  e.waitUntil(caches.open(CACHE).then(c => Promise.all(paths.map(async p => { if (!await c.match(p)) await c.add(p); }))).catch(() => {}));
+});
 self.addEventListener("install", e => {
   // Best effort, file by file: one missing font mustn't stop the rest being saved.
   e.waitUntil(caches.open(CACHE).then(c => Promise.all(SHELL.map(u => c.add(new Request(u, {cache: "no-cache"})).catch(() => {})))).then(() => self.skipWaiting()));
@@ -48,5 +55,5 @@ self.addEventListener("fetch", e => {
     if (url.pathname === "/" || url.pathname.startsWith("/u/")) e.respondWith(networkFirst(r, "/"));
     return;
   }
-  if (SHELL.includes(url.pathname)) e.respondWith(networkFirst(r, url.pathname));
+  if (SHELL.includes(url.pathname) || DATA.test(url.pathname)) e.respondWith(networkFirst(r, url.pathname));
 });

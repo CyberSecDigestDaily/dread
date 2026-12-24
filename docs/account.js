@@ -681,7 +681,7 @@ async function addPasskey() {
 const ago = ts => {
   if (!ts) return "never";
   const s = Math.max(0, Date.now() / 1000 - ts);
-  return s < 90 ? "just now" : s < 5400 ? `${Math.round(s / 60)} minutes ago` : s < 129600 ? `${Math.round(s / 3600)} hours ago` : new Date(ts * 1000).toLocaleDateString("en-GB", {day: "numeric", month: "short", year: "numeric"});
+  return s < 90 ? "just now" : s < 5400 ? `${Math.round(s / 60)} minutes ago` : s < 129600 ? `${Math.round(s / 3600)} hours ago` : new Date(ts * 1000).toLocaleDateString(LOC(), {day: "numeric", month: "short", year: "numeric"});
 };
 function renderAccountBox() {
   const box = $("acctBox"), data = $("dataBox");

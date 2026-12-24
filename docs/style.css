@@ -222,6 +222,7 @@ h2{font:600 15px/1.3 var(--f-body); margin:0}
 .badge.pick{background:var(--hi); color:var(--hi-ink); border-color:var(--hi)}
 .badge.new{border-color:var(--good); color:var(--good)}
 .badge.leave{border-color:var(--g-H); color:var(--g-H)}
+.badge.deep{color:var(--muted); border-style:dotted}
 .badge.wild{border-style:dashed; color:var(--ink)}
 .pitch{margin:5px 0 0; max-width:72ch; color:var(--ink); display:-webkit-box; -webkit-line-clamp:1; -webkit-box-orient:vertical; overflow:hidden; font-size:14px}
 .why{margin:5px 0 0; display:flex; flex-wrap:wrap; gap:4px 12px; font-size:12px; color:var(--muted)}
@@ -529,6 +530,9 @@ dialog input[type="password"], dialog input[type="text"]{width:100%; padding:9px
 .sw small{display:block; color:var(--muted); font-size:12px; line-height:1.4; margin-top:1px}
 .sw small a{color:var(--ink)}
 /* A plan of the service above it (HBO Max Standard under HBO Max): indented, tied to its parent by a rule. */
+.sw.pick select{flex:none; max-width:55%; min-height:40px; padding:0 10px; border:1px solid var(--rule); border-radius:4px; background:var(--panel); color:var(--ink); font:inherit; font-size:14px}
+.more-own{border-top:1px solid var(--rule)}
+.more-own > summary{padding:12px 0; color:var(--muted); font-size:14px}
 .sw.sub{margin-left:14px; padding-left:12px; border-left:2px solid var(--rule); font-size:14px}
 .tog{-webkit-appearance:none; appearance:none; flex:none; width:44px; height:26px; margin:0; border-radius:13px; cursor:pointer;
   background:radial-gradient(circle at 13px 50%, #F7F2DA 0 9px, transparent 9.5px) var(--rule); transition:background-color .15s, background-position .15s}
@@ -736,6 +740,15 @@ dialog input[type="password"], dialog input[type="text"]{width:100%; padding:9px
 
 /* Plan: the date takes the match's place down the left edge. */
 .pl-line{margin:12px 0 0; font-size:13px; color:var(--muted)}
+.pl-seasons{display:grid; grid-template-columns:repeat(auto-fit,minmax(158px,1fr)); gap:10px; margin:0 0 14px}
+.pl-seasons button{all:unset; box-sizing:border-box; cursor:pointer; padding:12px 14px; border:1px solid var(--rule); border-radius:6px; background:var(--panel)}
+.pl-seasons button:hover{border-color:var(--muted)}
+.pl-seasons button[aria-pressed="true"]{border-color:var(--hi); box-shadow:inset 0 0 0 1px var(--hi)}
+.pl-seasons button:focus-visible{outline:2px solid var(--hi); outline-offset:2px}
+.pl-seasons b{display:block; font-weight:600; font-size:15px; line-height:1.3}
+.pl-seasons small{color:var(--muted); font-size:12px}
+.pl-bar{height:6px; margin:0 0 6px; border-radius:3px; background:var(--sunk); overflow:hidden}
+.pl-bar i{display:block; height:100%; width:calc(var(--w,0) * 100%); background:var(--hi)}
 .pl-form{max-width:620px; padding:4px 16px 12px; margin:14px 0}
 .pl-row{display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 16px; padding:12px 0; border-bottom:1px solid var(--rule)}
 .pl-row > span{font-size:14px}

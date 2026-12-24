@@ -60,7 +60,16 @@ log = R.log
 # ---------- TMDB, by way of the Worker ----------
 
 _token = {"value": None, "at": 0.0}
-_lock = threading.Lock()
+_lock, _gate = threading.Lock(), threading.Lock()
+_next = [0.0]
+
+
+def pace():
+    """Keep under the site's own limit of 50 API requests in ten seconds from one address."""
+    with _gate:
+        wait = max(0.0, _next[0] - time.time())
+        _next[0] = max(time.time(), _next[0]) + 0.26
+    time.sleep(wait)
 
 
 def token():
@@ -77,6 +86,7 @@ def token():
 def ask(path, params):
     url = f"{SITE}/api/build{path}?{urllib.parse.urlencode(params)}"
     for attempt in range(5):
+        pace()
         try:
             req = urllib.request.Request(url, headers={"authorization": "Bearer " + token(), "user-agent": R.UA, "accept-encoding": "gzip"})
             with urllib.request.urlopen(req, timeout=120) as resp:

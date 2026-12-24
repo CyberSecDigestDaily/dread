@@ -1,13 +1,30 @@
 "use strict";
-/* Plan: a run of horror nights filled from your best unseen matches (or your watchlist, or a shared list's). Films
+/* Plan: a run of horror nights, a weekend or a hundred, filled from your best unseen matches (or your watchlist, or a shared list's). Films
    leaving your services come before they go, neighbouring nights differ, long films avoid school nights, and the best
    match is kept for last. The plan is a list of [date, film id] in your settings, so it syncs with your account.
    Uses globals from app.js, account.js and together.js. */
 
-const PLAN_MAX = 31, PLAN_SIZES = [[3, "3 nights"], [5, "5"], [7, "A week"], [13, "13"], [31, "All 31"]];
-const pl = {nights: 7, from: "", who: "me", mine: true, skip: new Set()};
+const PLAN_MAX = 100, PLAN_SIZES = [[3, "3 nights"], [7, "A week"], [13, "13"], [31, "31"], [100, "100"]];
+const pl = {nights: 7, from: "", who: "me", mine: true, skip: new Set(), season: ""};
 const addDays = (iso, n) => { const d = new Date(iso + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
-const planDay = (iso, long) => new Date(iso + "T12:00:00Z").toLocaleDateString("en-GB", long ? {weekday: "short", day: "numeric", month: "short"} : {weekday: "short"});
+const planDay = (iso, long) => new Date(iso + "T12:00:00Z").toLocaleDateString(LOC(), long ? {weekday: "short", day: "numeric", month: "short"} : {weekday: "short"});
+/* The horror year: runs with a name, soonest first. One that's already under way starts today and keeps its last night. */
+function planSeasons() {
+  const today = todayISO(), y = Number(today.slice(0, 4));
+  return [["xmas", "12 nights of Christmas", "12-25", 12], ["feb", "28 nights of February", "02-01", 28], ["summer", "Summer’s 31 darkest nights", "07-01", 31],
+    ["hal", "100 nights to Halloween", "07-24", 100], ["oct", "31 nights of October", "10-01", 31]].map(([key, name, md, n]) => {
+    let from = `${y - 1}-${md}`;
+    while (addDays(from, n - 1) < today) from = `${Number(from.slice(0, 4)) + 1}-${md}`;
+    const last = addDays(from, n - 1), start = from < today ? today : from;
+    return {key, name, from: start, last, full: n, nights: Math.round((new Date(last) - new Date(start)) / 864e5) + 1};
+  }).sort((a, b) => a.from.localeCompare(b.from) || a.nights - b.nights);
+}
+/* A plan that runs to the last night of one of them goes by its name: the shortest it fits inside. */
+function seasonOf(nights) {
+  if (nights.length < 7) return "";
+  const s = planSeasons().filter(s => nights[nights.length - 1][0] === s.last && nights[0][0] >= addDays(s.last, 1 - s.full)).sort((a, b) => a.full - b.full)[0];
+  return s ? s.name : "";
+}
 /* Nights whose film is still known, in date order. */
 const planNights = () => (cfg.plan || []).filter(([, id]) => BY.has(id)).sort((a, b) => a[0].localeCompare(b[0]));
 const plannedOn = id => { const n = (cfg.plan || []).find(x => x[1] === id); return n ? n[0] : null; };
@@ -24,8 +41,8 @@ function planSource() {
 }
 function planCandidates() {
   const src = planSource();
-  return FILMS.filter(f => src.ok(f) && (!pl.mine || cfg.any || avail(f).tonight))
-    .map(f => ({f, s: src.score(f), leave: cfg.any ? null : avail(f).leave})).sort((a, b) => b.s - a.s).slice(0, 400);
+  return FILMS.filter(f => src.ok(f) && (!pl.mine || noInfo() || avail(f).tonight))
+    .map(f => ({f, s: src.score(f), leave: noInfo() ? null : avail(f).leave})).sort((a, b) => b.s - a.s).slice(0, 400);
 }
 const mainTag = f => (f.tg || [])[0] || (f.ta || [])[0] || "";
 function pickNight(cands, day, near, used) {
@@ -84,7 +101,7 @@ function planBtnHTML(f) {
 }
 
 /* ---------- Calendar and sharing ---------- */
-const whereText = f => { if (cfg.any) return ""; const a = avail(f), o = a.own[0] || a.free[0]; return o ? ownName(o[0]) : f.rent ? `rent £${f.rent[0].toFixed(2)}` : ""; };
+const whereText = f => { if (noInfo()) return ""; const a = avail(f), o = a.own[0] || a.free[0]; return o ? ownName(o[0]) : f.rent ? priced("rent", f.rent) : ""; };
 function planICS(nights) {
   const text = s => String(s).replace(/\\/g, "\\\\").replace(/([;,])/g, "\\$1").replace(/\r?\n/g, "\\n");
   // Lines over 75 octets are folded, as calendar apps expect.
@@ -125,7 +142,7 @@ async function planToCalendar() {
 }
 async function sharePlan() {
   const nights = planNights();
-  const body = `${plural(nights.length, "night")} of horror\n` + nights.map(([d, id]) => { const f = BY.get(id), w = whereText(f); return `${planDay(d, true)}: ${f.t}${f.y ? ` (${f.y})` : ""}${w ? `, ${w}` : ""}`; }).join("\n");
+  const body = `${seasonOf(nights) || `${plural(nights.length, "night")} of horror`}\n` + nights.slice(0, 31).map(([d, id]) => { const f = BY.get(id), w = whereText(f); return `${planDay(d, true)}: ${f.t}${f.y ? ` (${f.y})` : ""}${w ? `, ${w}` : ""}`; }).join("\n") + (nights.length > 31 ? `\n…and ${nights.length - 31} more nights` : "");
   const url = location.origin + "/";
   if (navigator.share) { try { await navigator.share({text: body, url}); return; } catch (e) { if (e && e.name === "AbortError") return; } }
   try { await navigator.clipboard.writeText(body + "\n" + url); toast("Plan copied"); } catch (e) { window.prompt("Copy your plan", body); }
@@ -139,29 +156,33 @@ function planSetupHTML() {
   if (pl.who === "list" && !tg.detail) pl.who = "me";
   const who = [["me", cold() ? "Our picks" : "My best matches"], wants ? ["want", `My watchlist (${wants})`] : null, tg.detail ? ["list", `${tg.detail.list.name}, for all of us`] : null].filter(Boolean);
   return `<div class="tg-intro"><h2>Plan your nights</h2>
-      <p>Say how many, and the Dread List fills them: films leaving your services before they go, no two alike in a row, and the best kept for last.</p></div>
+      <p>Say how many, up to a hundred, and the Dread List fills them: ${isHome() ? "films leaving your services before they go, " : ""}no two alike in a row, and the best kept for last.</p></div>
+    <div class="pl-seasons" role="group" aria-label="Seasons">${planSeasons().map(s => `<button type="button" data-pl="season" data-key="${s.key}" aria-pressed="${pl.season === s.key}"><b>${esc(s.name)}</b><small>${esc(planDay(s.from, true))} to ${esc(planDay(s.last, true))}</small></button>`).join("")}</div>
     <div class="group pl-form">
-      <div class="pl-row"><span id="pl-n">How many</span><div class="seg" role="group" aria-labelledby="pl-n">${PLAN_SIZES.map(([n, l]) => `<button type="button" data-pl="n" data-n="${n}" aria-pressed="${pl.nights === n}">${l}</button>`).join("")}</div></div>
+      <div class="pl-row"><span id="pl-n">How many</span><div class="seg" role="group" aria-labelledby="pl-n">${PLAN_SIZES.map(([n, l]) => `<button type="button" data-pl="n" data-n="${n}" aria-pressed="${pl.nights === n && !pl.season}">${l}</button>`).join("")}</div></div>
       <div class="pl-row"><span>Starting</span><input type="date" id="plFrom" aria-label="First night" value="${pl.from}" min="${todayISO()}"></div>
       ${who.length > 1 ? `<div class="pl-row"><span>Pick from</span>${pillSelect("plWho", "Pick from", who, pl.who, "me")}</div>` : ""}
-      ${cfg.any ? "" : `<label class="sw"><span>Only what I can watch now<small>On ${esc(servicesPhrase() || "your services")}</small></span><input type="checkbox" class="tog" id="plMine"${pl.mine ? " checked" : ""}></label>`}
-      <div class="btns left"><button type="button" class="btn" data-pl="fill">Fill my nights</button></div>
+      ${noInfo() ? "" : `<label class="sw"><span>Only what I can watch now<small>On ${esc(servicesPhrase() || "your services")}</small></span><input type="checkbox" class="tog" id="plMine"${pl.mine ? " checked" : ""}></label>`}
+      <div class="btns left"><button type="button" class="btn" data-pl="fill">Fill ${pl.nights === 1 ? "my night" : `my ${pl.nights} nights`}</button></div>
     </div>`;
 }
 function renderPlan() {
   const box = $("plan"), nights = planNights();
+  if (!nights.length && (cfg.plan || []).length && !where.more && where.loading) { box.innerHTML = `<p class="boot">Getting your plan…</p>`; return; }
   if (!nights.length) { box.innerHTML = planSetupHTML(); return; }
   const seen = nights.filter(([, id]) => isDone(eff(id))).length, today = todayISO();
   const mins = nights.reduce((n, [, id]) => n + (BY.get(id).rn || 0), 0);
-  box.innerHTML = `<div class="tg-intro"><h2>Your nights</h2>
+  box.innerHTML = `<div class="tg-intro"><h2>${esc(seasonOf(nights) || "Your nights")}</h2>
       <p class="sub">${esc(planDay(nights[0][0], true))}${nights.length > 1 ? ` to ${esc(planDay(nights[nights.length - 1][0], true))}` : ""} · ${plural(nights.length, "film")}, ${Math.round(mins / 60)} hours${seen ? ` · ${seen} watched` : ""}</p>
       <div class="btns left"><button type="button" class="btn" data-pl="ics">Add to calendar</button><button type="button" class="btn ghost" data-pl="share">Share</button>
         ${nights.length < PLAN_MAX ? `<button type="button" class="btn ghost" data-pl="more">Add a night</button>` : ""}<button type="button" class="btn ghost" data-pl="clear">Start again</button></div></div>
-    <div class="list">${nights.map(([d, id]) => {
-      const f = BY.get(id), done = isDone(eff(id));
-      return rowHTML(f, {left: `<div class="m day${d === today ? " now" : ""}" title="${esc(planDay(d, true))}"><b>${Number(d.slice(8))}</b><small>${d === today ? "Tonight" : esc(planDay(d))}</small></div>`,
+    ${nights.length >= 7 ? `<p class="pl-bar" role="img" aria-label="${seen} of ${nights.length} watched"><i data-w="${(seen / nights.length).toFixed(3)}"></i></p>` : ""}
+    <div class="list">${nights.map(([d, id], i) => {
+      const f = BY.get(id), done = isDone(eff(id)), month = nights.length > 20 && (!i || nights[i - 1][0].slice(0, 7) !== d.slice(0, 7));
+      return (month ? `<div class="sect"><h2>${esc(new Date(d + "T12:00:00Z").toLocaleDateString(LOC(), {month: "long"}))}</h2><span>${plural(nights.filter(n => n[0].slice(0, 7) === d.slice(0, 7)).length, "night")}</span></div>` : "") + rowHTML(f, {left: `<div class="m day${d === today ? " now" : ""}" title="${esc(planDay(d, true))}"><b>${Number(d.slice(8))}</b><small>${d === today ? "Tonight" : esc(planDay(d))}</small></div>`,
         acts: done ? null : `<button type="button" class="act" data-act="seen" title="Seen it: rate it">Seen it</button><button type="button" class="act quiet" data-pl="swap">Swap</button><button type="button" class="act quiet" data-pl="drop">Remove</button>`});
     }).join("")}</div>`;
+  box.querySelectorAll(".pl-bar i").forEach(i => i.style.setProperty("--w", i.dataset.w));
 }
 /* The film planned for tonight, for the top of For you. */
 function plannedTonight() {
@@ -173,7 +194,14 @@ function wirePlan() {
     const b = e.target.closest("[data-pl]");
     if (!b) return;
     const a = b.dataset.pl, row = b.closest("[data-id]"), id = row && row.dataset.id;
-    if (a === "n") { pl.nights = Number(b.dataset.n); renderPlan(); const again = document.querySelector(`[data-pl="n"][data-n="${pl.nights}"]`); if (again) again.focus(); }
+    if (a === "season") {
+      const s = planSeasons().find(s => s.key === b.dataset.key);
+      Object.assign(pl, {season: s.key, from: s.from, nights: s.nights});
+      renderPlan();
+      const again = document.querySelector(`[data-pl="season"][data-key="${s.key}"]`);
+      if (again) again.focus();
+    }
+    else if (a === "n") { pl.nights = Number(b.dataset.n); if (pl.season) pl.from = ""; pl.season = ""; renderPlan(); const again = document.querySelector(`[data-pl="n"][data-n="${pl.nights}"]`); if (again) again.focus(); }
     else if (a === "fill") {
       pl.skip = new Set();
       const nights = fillPlan();
@@ -202,7 +230,7 @@ function wirePlan() {
   });
   document.addEventListener("change", e => {
     const t = e.target;
-    if (t.id === "plFrom") pl.from = /^\d{4}-\d{2}-\d{2}$/.test(t.value) && t.value >= todayISO() ? t.value : todayISO();
+    if (t.id === "plFrom") pl.season = "", pl.from = /^\d{4}-\d{2}-\d{2}$/.test(t.value) && t.value >= todayISO() ? t.value : todayISO();
     else if (t.id === "plMine") pl.mine = t.checked;
     else if (t.id === "plWho") { pl.who = t.value; renderPlan(); }
   });

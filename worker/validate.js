@@ -2,6 +2,7 @@
    anything other people will see (public profiles, shared lists) is safe to hand back to their browsers. */
 
 import {HttpError, isoOk} from "./util.js";
+import {isCC} from "./places.js";
 
 export const bad = (msg, code = "invalid") => { throw new HttpError(400, code, msg); };
 
@@ -29,9 +30,9 @@ const flag = v => v === 1 || v === true ? 1 : undefined;
 const list = (v, max, test) => Array.isArray(v) ? v.filter(x => typeof x === "string" && test(x)).slice(0, max) : undefined;
 const TAG = s => /^[a-z][a-z-]{0,23}$/.test(s);
 
-/* Services a film added from TMDB is on: known keys, or a named channel or free service. No links: the page builds
-   those from known hosts. */
-const SVC_KEY = /^(nf|pv|dp|cr|hbo|hbos|nowe|nowc|sh|pp|mubi|atv|bfi|tubi|c4|bbc|itvx|pluto|plex|ytf|rakuten|mx|my5)$/;
+/* Services a film added from TMDB is on: a key (nf, hulu, sky-go: see services.json), or a named channel or free
+   service. No links: the page builds those from known hosts. */
+const SVC_KEY = /^[a-z0-9][a-z0-9-]{1,29}$/;
 const NAMED_SVC = /^(ch|free):[^\u0000-\u001f<>"&]{1,60}$/;
 const offerList = v => Array.isArray(v) ? v.filter(o => Array.isArray(o) && typeof o[0] === "string" && (SVC_KEY.test(o[0]) || NAMED_SVC.test(o[0])))
   .slice(0, 12).map(o => [o[0], "", null]) : undefined;
@@ -80,20 +81,20 @@ export function cleanEntry(e, serverNowMs) {
   return out;
 }
 
-/* hbo is HBO Max's Basic with Ads plan (what NOW Entertainment & HBO Max and Sky include); hbos is Standard with Ads or
-   above, which adds the newest films. */
-const SVC_KEYS = ["nf", "pv", "dp", "hbo", "hbos", "nowe", "cr", "nowc", "sh", "pp", "mubi", "atv", "bfi"];
+/* The services someone pays for, in any country, by key. In the UK, hbo is HBO Max's Basic with Ads plan (what NOW
+   Entertainment & HBO Max and Sky include) and hbos is Standard with Ads or above, which adds the newest films. */
+const MAX_SVC = 80;
 const FLAG_KEYS = ["spiders", "snakes", "animal-harm", "child-harm", "sexual-violence", "self-injury"];
-/* Planned nights: up to 31 of [date, film id]. */
+/* Planned nights: up to 100 of [date, film id]. */
 const cleanPlan = p => Array.isArray(p) ? p.filter(n => Array.isArray(n) && typeof n[0] === "string" && /^\d{4}-\d{2}-\d{2}$/.test(n[0]) &&
-  typeof n[1] === "string" && FILM_ID.test(n[1])).slice(0, 31).map(n => [n[0], n[1]]) : [];
+  typeof n[1] === "string" && FILM_ID.test(n[1])).slice(0, 100).map(n => [n[0], n[1]]) : [];
 export function cleanCfg(c) {
   if (!c || typeof c !== "object" || Array.isArray(c)) return null;
   const svc = {}, hide = {};
-  for (const k of SVC_KEYS) if (c.svc && (c.svc[k] === 1 || c.svc[k] === true)) svc[k] = 1;
+  for (const k of Object.keys(c.svc && typeof c.svc === "object" ? c.svc : {}).filter(k => SVC_KEY.test(k) && (c.svc[k] === 1 || c.svc[k] === true)).slice(0, MAX_SVC)) svc[k] = 1;
   for (const k of FLAG_KEYS) if (c.hide && (c.hide[k] === 1 || c.hide[k] === true)) hide[k] = 1;
   return {svc, free: c.free === 0 ? 0 : 1, hide, theme: ["auto", "dark", "light"].includes(c.theme) ? c.theme : "auto",
-    share: c.share === 1 ? 1 : 0, en: c.en === 1 ? 1 : 0, any: c.any === 1 ? 1 : 0, plan: cleanPlan(c.plan), t: isoOk(c.t) ? c.t : new Date().toISOString()};
+    share: c.share === 1 ? 1 : 0, en: c.en === 1 ? 1 : 0, any: c.any === 1 ? 1 : 0, cc: isCC(c.cc) ? c.cc : "", plan: cleanPlan(c.plan), t: isoOk(c.t) ? c.t : new Date().toISOString()};
 }
 
 export const listName = n => {

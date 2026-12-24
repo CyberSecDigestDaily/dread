@@ -1,11 +1,19 @@
-/* The public film pages (/film/<id>). pages.py builds each one as a static file from our own notes; this fills in the
-   parts that come from TMDB as the page is served: the synopsis, and which UK services have the film today. TMDB passes
-   that on from JustWatch, and asks for both to be credited. If TMDB doesn't answer, the static page goes out as it is.
+/* Pages the Worker finishes as it serves them.
+
+   The app (/ and /u/<name>) gets the country the visitor's connection comes from, so it can show the right services
+   straight away (docs/where.js). It's written on the page and nowhere else.
+
+   The public film pages (/film/<id>) are built by pages.py as static files from our own notes. This fills in the parts
+   that come from TMDB: the synopsis, and where the film streams today, in the visitor's country first and then in the
+   bigger English-speaking ones. TMDB passes that on from JustWatch, and asks for both to be credited. If TMDB doesn't
+   answer, the static page goes out as it is.
+
    Also the "not found" page, and the two files that tie the phone apps to this site. */
 
 import {withHeaders, json} from "./http.js";
 import {movieByImdb, serviceKey} from "./find.js";
 import {FILM_ID} from "./validate.js";
+import {countryOf, countryName, offersIn} from "./places.js";
 
 const NAMES = {nf: "Netflix", pv: "Prime Video", dp: "Disney+", cr: "Crunchyroll", hbo: "HBO Max", hbos: "HBO Max", nowe: "NOW Entertainment",
   nowc: "NOW Cinema", sh: "Shudder", pp: "Paramount+", mubi: "MUBI", atv: "Apple TV+", bfi: "BFI Player", tubi: "Tubi", c4: "Channel 4",
@@ -15,24 +23,48 @@ const uniq = xs => [...new Set(xs.filter(Boolean))];
 const service = (p, kind) => { const k = serviceKey(p.provider_name, kind); return k && (NAMES[k] || k.replace(/^(ch|free):/, "")); };
 const store = p => String(p.provider_name || "").replace(/^Amazon Video$/, "Amazon").replace(/^Apple TV( Store)?$/, "Apple TV").replace(/^Google Play Movies$/, "Google Play");
 
-function liveHTML(m) {
+/* The UK's services, by the same names the app uses there. */
+function inUK(m) {
   const gb = ((m["watch/providers"] || {}).results || {}).GB || {}, of = k => Array.isArray(gb[k]) ? gb[k] : [];
-  let stream = uniq(of("flatrate").map(p => service(p, "flatrate")));
-  if (stream.includes(NAMES.nowc)) stream = stream.filter(n => n !== NAMES.nowe); // a Sky Cinema film needs NOW Cinema
-  const free = uniq(of("free").concat(of("ads")).map(p => service(p, "ads"))).filter(n => !stream.includes(n));
-  const buy = uniq(of("rent").concat(of("buy")).map(store));
+  let sub = uniq(of("flatrate").map(p => service(p, "flatrate")));
+  if (sub.includes(NAMES.nowc)) sub = sub.filter(n => n !== NAMES.nowe); // a Sky Cinema film needs NOW Cinema
+  const free = uniq(of("free").concat(of("ads")).map(p => service(p, "ads"))).filter(n => !sub.includes(n));
+  return {sub, free, shop: uniq(of("rent").concat(of("buy")).map(store))};
+}
+function inCountry(m, cc) {
+  if (cc === "GB") return inUK(m);
+  const at = offersIn(m, cc);
+  return {sub: at.sub.map(s => s[1]), free: at.free.map(s => s[1]), shop: uniq(at.rent.concat(at.buy))};
+}
+const MAIN = ["US", "GB", "CA", "AU", "IE", "NZ"];
+function liveHTML(m, cc) {
+  const at = inCountry(m, cc), place = esc(countryName(cc));
   const row = (label, names) => names.length ? `<dt>${label}</dt><dd>${names.slice(0, 10).map(esc).join(", ")}</dd>` : "";
-  const rows = row("Stream", stream) + row("Free", free) + row("Rent or buy", buy);
+  const rows = row("Stream", at.sub) + row("Free", at.free) + row("Rent or buy", at.shop);
+  const others = MAIN.filter(c => c !== cc).map(c => [c, inCountry(m, c)]).filter(([, o]) => o.sub.length || o.free.length)
+    .map(([c, o]) => `<dt>${esc(countryName(c).replace(/^the /, ""))}</dt><dd>${[o.sub.slice(0, 6).map(esc).join(", "), o.free.length ? "free on " + o.free.slice(0, 4).map(esc).join(", ") : ""].filter(Boolean).join("; ")}</dd>`).join("");
   const story = String(m.overview || "").trim();
-  return `<section><h2>Where to watch in the UK</h2>${rows ? `<dl class="watch-dl">${rows}</dl>` : "<p>It isn’t streaming or for rent in the UK right now.</p>"}` +
-    `<p class="hint">Streaming data from <a href="https://www.justwatch.com/uk" rel="noopener">JustWatch</a>, by way of TMDB. The app has direct links, prices and leaving dates.</p></section>` +
+  return `<section><h2>Where to watch in ${place}</h2>${rows ? `<dl class="watch-dl">${rows}</dl>` : `<p>It isn’t streaming or for rent in ${place} right now.</p>`}` +
+    (others ? `<h3>Elsewhere</h3><dl class="watch-dl">${others}</dl>` : "") +
+    `<p class="hint">Streaming data from <a href="https://www.justwatch.com" rel="noopener">JustWatch</a>, by way of TMDB. The app covers more than 130 countries and links straight to each film.</p></section>` +
     (story ? `<section><h2>The story</h2><p>${esc(story.slice(0, 1200))}</p><p class="hint">Synopsis from <a href="https://www.themoviedb.org/movie/${Number(m.id) || ""}" rel="noopener">TMDB</a>.</p></section>` : "");
 }
 
 const asset = (env, url, path) => env.ASSETS.fetch(new Request(new URL(path, url), {method: "GET"}));
 const isPage = res => res.status === 200 && (res.headers.get("Content-Type") || "").startsWith("text/html");
 
-export async function filmPage(env, url) {
+/* The app's page, with the visitor's country on it. Fresh every time: a copy kept from one country would be wrong in the
+   next. */
+export async function appPage(env, request, url) {
+  const cc = countryOf(env, request);
+  const res = await asset(env, url, "/");
+  const out = withHeaders(cc && isPage(res) ? new HTMLRewriter().on("html", {element(el) { el.setAttribute("data-cc", cc); }}).transform(res) : res, "page");
+  out.headers.delete("ETag");
+  out.headers.set("Cache-Control", "private, no-cache");
+  return out;
+}
+
+export async function filmPage(env, request, url) {
   const id = url.pathname.slice("/film/".length).replace(/\/$/, "");
   const res = FILM_ID.test(id) ? await asset(env, url, "/film/" + id) : null;
   if (!res || !isPage(res)) return notFound(env, url);
@@ -40,11 +72,11 @@ export async function filmPage(env, url) {
     async element(el) {
       const imdb = el.getAttribute("data-imdb");
       if (!imdb) return;
-      try { el.setInnerContent(liveHTML(await movieByImdb(env, imdb)), {html: true}); } catch (e) { /* the page stands on its own */ }
+      try { el.setInnerContent(liveHTML(await movieByImdb(env, imdb), countryOf(env, request) || "GB"), {html: true}); } catch (e) { /* the page stands on its own */ }
     }
   }).transform(res), "page");
   out.headers.delete("ETag"); // that was the static file's
-  out.headers.set("Cache-Control", "public, max-age=3600");
+  out.headers.set("Cache-Control", "private, max-age=3600");
   return out;
 }
 
