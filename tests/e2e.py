@@ -614,8 +614,39 @@ async def main():
             cost = await hp.evaluate("svcCost('hbos').p")
             check(cost == 1, "for Basic customers, Standard costs a £1 upgrade", cost)
 
+        print("\nInside the iPhone app")
+        ph = await person(browser, "iphone-app", mobile=True)
+        ip = ph["page"]
+        await ip.add_init_script("""window.dreadApp = 'ios'; window.told = [];
+            window.webkit = {messageHandlers: {dread: {postMessage: m => window.told.push(JSON.parse(JSON.stringify(m)))}}};""")
+        await ip.goto(BASE + "/")
+        await ip.wait_for_selector(".wel")
+        wel = await ip.locator("#welcome").inner_text()
+        check("nothing to install" not in wel and "Add to Home Screen" not in wel, "the welcome page doesn't suggest installing what you're already in", wel[:300])
+        await ip.evaluate("() => { localStorage.setItem('dread.welcomed.v1', '1'); localStorage.setItem('dread.onboarded.v1', '1'); }")
+        await ip.goto(BASE + "/#for")
+        await ip.reload()
+        await ip.wait_for_selector("#tonight .film-lite")
+        told = await ip.evaluate("window.told")
+        night = [m for m in told if m["type"] == "tonight"]
+        shown = await ip.locator("#tonight .film-lite").get_attribute("data-id")
+        check(len(night) == 1 and len(night[0]["films"]) == 5 and night[0]["films"][0]["id"] == shown, "the app gets tonight's five, led by the one on screen", night)
+        f0 = night[0]["films"][0]
+        check(f0["t"] and f0["on"] and f0["w"] and f0["p"].startswith("/") and f0["m"] == 0, "with a title, a service, a line and a poster, and no match before there's enough to go on", f0)
+        check(any(m["type"] == "theme" and m["v"] == "auto" for m in told), "and which theme you're using", told[:3])
+        await ip.evaluate("act(document.querySelector('#tonight .film-lite').dataset.id, 'rate', 8)")
+        told = await ip.evaluate("window.told")
+        check(any(m["type"] == "buzz" for m in told), "a score is felt")
+        check([m for m in told if m["type"] == "tonight"][-1]["films"][0]["id"] != shown, "a film you've scored makes way for the next")
+        n = len(told)
+        await ip.evaluate("refresh()")
+        check(len(await ip.evaluate("window.told")) == n, "nothing is sent when nothing changed")
+        await ip.evaluate("""() => { const f = FILMS.filter(f => isCandidate(f) && avail(f).tonight)[40]; setCfg({plan: [[todayISO(), f.id]]}); window.planned = f.id; }""")
+        lead = await ip.evaluate("window.told.filter(m => m.type === 'tonight').pop().films[0].id === window.planned")
+        check(lead, "tonight's planned film leads when there is one")
+
         print("\nConsole")
-        for p in (new, cl, im, pub, don, tv, pho, app, m, hb):
+        for p in (new, cl, im, pub, don, tv, pho, app, m, hb, ph):
             errs = [e for e in p["errors"] if "favicon" not in e and "Failed to load resource" not in e]
             check(not errs, f"no console errors for {p['name']}", errs)
         await browser.close()

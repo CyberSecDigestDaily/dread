@@ -58,11 +58,15 @@ jobs:
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          # The tools that make and run the emulator disagree about where its files live, so say so.
+          export ANDROID_USER_HOME="$HOME/.android" ANDROID_AVD_HOME="$HOME/.android/avd"; mkdir -p "$ANDROID_AVD_HOME"
           SDK="$ANDROID_HOME"; BIN="$SDK/cmdline-tools/latest/bin"; IMG="system-images;android-34;google_apis;x86_64"
+          mkdir -p "$RUNNER_TEMP/shots"; trap 'tail -30 "$RUNNER_TEMP/shots/emulator.txt" 2>/dev/null' ERR
           yes | "$BIN/sdkmanager" --install "$IMG" emulator platform-tools > /dev/null
           echo no | "$BIN/avdmanager" create avd -n t -k "$IMG" -d pixel_6 --force
-          "$SDK/emulator/emulator" -avd t -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot > "$RUNNER_TEMP/emu.log" 2>&1 &
-          ADB="$SDK/platform-tools/adb"; timeout 300 "$ADB" wait-for-device
+          "$SDK/emulator/emulator" -accel-check || true
+          "$SDK/emulator/emulator" -avd t -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot > "$RUNNER_TEMP/shots/emulator.txt" 2>&1 &
+          ADB="$SDK/platform-tools/adb"; timeout 240 "$ADB" wait-for-device
           timeout 300 bash -c "until [ \"\$($ADB shell getprop sys.boot_completed | tr -d '\r')\" = 1 ]; do sleep 3; done"
           "$ADB" install -r app/build/outputs/apk/debug/app-debug.apk
           # Skip Chrome's own first-run screens.
@@ -71,7 +75,6 @@ jobs:
           "$ADB" logcat -c
           "$ADB" shell am start -W -n uk.co.dreadlist.app/com.google.androidbrowserhelper.trusted.LauncherActivity
           sleep 30
-          mkdir -p "$RUNNER_TEMP/shots"
           "$ADB" exec-out screencap -p > "$RUNNER_TEMP/shots/android.png"
           "$ADB" shell dumpsys activity activities | grep -E "topResumedActivity|mResumedActivity" || true
           "$ADB" logcat -d > "$RUNNER_TEMP/shots/logcat.txt"
