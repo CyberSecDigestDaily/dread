@@ -511,6 +511,20 @@ def keep_discovered(c, sets):
     return False
 
 
+def is_horror(c, wd):
+    """Whether a discovered film is what people mean by a horror film. JustWatch's horror filter lets through some
+    thrillers and dramas, so JustWatch or Wikidata has to call it horror. It also files documentaries (about horror films,
+    or about killers and killer whales) under horror, and those go. So does action anime, unless Wikidata says horror too.
+    Mockumentaries stay."""
+    genres = {g.get("shortName") for g in c.get("genres") or []}
+    known = wd.get((c.get("externalIds") or {}).get("imdbId") or "", "")
+    if "doc" in genres and ("horror" not in known or re.search(r"(?<!pseudo-)(?<!mock-)\bdocumentary", known)):
+        return False
+    if {"ani", "act"} <= genres and known and "horror" not in known:
+        return False
+    return "hrr" in genres or "horror" in known
+
+
 def language(c, wd_langs, override=None):
     """The original language when it isn't English: an ISO code, or "xx" when it's unknown. None means English."""
     if override:
@@ -780,14 +794,10 @@ def main():
     imdb = {(n["content"].get("externalIds") or {}).get("imdbId") for n in list(kept.values()) + list(nodes.values())} - {None}
     wd, langs = wikidata(imdb)
     log(f"Wikidata: {len(wd)} of {len(imdb)} matched, {sum(1 for v in langs.values() if v)} with an original language")
-    # JustWatch's horror filter lets some thrillers and dramas through: keep a discovered film only if JustWatch
-    # or Wikidata actually calls it horror.
-    def is_horror(n):
-        if any(g.get("shortName") == "hrr" for g in n["content"].get("genres") or []) or sets.get(n["id"], set()) & {"taste", "added"}:
-            return True
-        return "horror" in wd.get((n["content"].get("externalIds") or {}).get("imdbId") or "", "")
-    dropped = [n["content"]["title"] for n in kept.values() if not is_horror(n)]
-    kept = {jid: n for jid, n in kept.items() if is_horror(n)}
+    def stays(n):
+        return bool(sets.get(n["id"], set()) & {"taste", "added"}) or is_horror(n["content"], wd)
+    dropped = [n["content"]["title"] for n in kept.values() if not stays(n)]
+    kept = {jid: n for jid, n in kept.items() if stays(n)}
     log(f"Dropped {len(dropped)} non-horror: {', '.join(dropped[:12])}")
 
     # 6. Records.

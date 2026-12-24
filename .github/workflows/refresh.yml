@@ -7,7 +7,7 @@ on:
   push:
     branches: [main]
     # Editing the list, the script or the page re-checks and republishes straight away. Data commits don't retrigger.
-    paths: ["films.json", "refresh.py", "docs/*.html", "docs/*.js", "docs/style.css", "docs/*.png", "docs/manifest.webmanifest",
+    paths: ["films.json", "classics.json", "refresh.py", "pages.py", "requirements-pages.txt", "docs/*.html", "docs/*.js", "docs/style.css", "docs/*.png", "docs/manifest.webmanifest",
             "docs/_headers", "docs/vendor/**", "worker/**", "wrangler.jsonc", ".github/workflows/refresh.yml"]
   workflow_dispatch: # manual "Run workflow" button
 
@@ -21,7 +21,7 @@ permissions:
 jobs:
   refresh:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { ref: main }
@@ -64,6 +64,21 @@ jobs:
             for w in 400 500 600; do cp x/package/files/*-latin-$w-normal.woff2 "$RUNNER_TEMP/fonts/" 2>/dev/null || true; done
           done
           ls -l "$RUNNER_TEMP/fonts"
+          mkdir -p "$GITHUB_WORKSPACE/docs/fonts"
+          cp "$RUNNER_TEMP"/fonts/*.woff2 "$GITHUB_WORKSPACE/docs/fonts/"
+
+      # The public film pages, lists and sitemap. Share pictures are kept between runs: only new or changed ones are drawn.
+      - name: Restore share pictures
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: docs/og
+          key: og-${{ github.run_id }}
+          restore-keys: og-
+
+      - name: Build the public pages
+        run: |
+          pip install --quiet --require-hashes --only-binary=:all: -r requirements-pages.txt
+          python pages.py
 
       # Cloudflare Workers Builds deploys whatever lands on the deploy branch: the Worker, its config, and the page
       # with fonts and posters. Each publish is one fresh commit, so the branch never grows.
@@ -75,10 +90,9 @@ jobs:
           cp -R worker wrangler.jsonc "$site"/
           mkdir -p "$site/docs/fonts"
           cp -R docs/. "$site/docs/"
-          cp "$RUNNER_TEMP"/fonts/*.woff2 "$site/docs/fonts/" 2>/dev/null || true
           printf '%s\n' "# Built by the Dread list refresh workflow from main. Cloudflare Workers Builds deploys this branch." \
             "# Don't edit here: change main and let the workflow republish." > "$site/README.md"
-          echo "$(ls "$site/docs/p" 2>/dev/null | wc -l) posters, $(ls "$site/docs/fonts" | wc -l) fonts"
+          echo "$(ls "$site/docs/p" 2>/dev/null | wc -l) posters, $(ls "$site/docs/fonts" | wc -l) fonts, $(ls "$site/docs/film" | wc -l) film pages"
           cd "$site"
           git init -q -b deploy
           git config user.name  "github-actions[bot]"
@@ -86,3 +100,27 @@ jobs:
           git add -A
           git commit -q -m "Deploy $(date -u +%Y-%m-%dT%H:%MZ) from ${GITHUB_SHA::7}"
           git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" deploy
+
+      # After a change to the lists or the site (not the daily data refresh), tell Bing, DuckDuckGo and the other
+      # IndexNow search engines which pages exist, once the new version is live. The key only proves we own the site;
+      # it's public by design. Google doesn't take part: it reads the sitemap through Search Console.
+      - name: Tell search engines
+        if: github.event_name == 'push'
+        continue-on-error: true
+        run: |
+          host=dreadlist.co.uk; key=8ba54aa3ea51036eada53d4779b95c31; want=$(grep -c '<loc>' docs/sitemap.xml)
+          for i in $(seq 1 30); do
+            live=$(curl -sf -m 20 "https://$host/sitemap.xml?cb=$i" | grep -c '<loc>' || true)
+            [ "$live" = "$want" ] && [ "$(curl -sf -m 20 "https://$host/$key.txt" | tr -d '\n')" = "$key" ] && break
+            sleep 20
+          done
+          echo "live sitemap: $live of $want addresses"
+          python - "$host" "$key" <<'PY'
+          import json, re, sys, urllib.request
+          host, key = sys.argv[1:]
+          urls = re.findall(r"<loc>(.*?)</loc>", open("docs/sitemap.xml", encoding="utf-8").read())
+          body = json.dumps({"host": host, "key": key, "keyLocation": f"https://{host}/{key}.txt", "urlList": urls}).encode()
+          req = urllib.request.Request("https://api.indexnow.org/indexnow", data=body, headers={"content-type": "application/json; charset=utf-8"})
+          with urllib.request.urlopen(req, timeout=30) as r:
+              print("IndexNow:", r.status, len(urls), "addresses")
+          PY

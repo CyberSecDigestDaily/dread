@@ -446,7 +446,7 @@ function renderNote() {
   }
   if (!acct.user && isStandalone() && acct.server === true && !store.get(KEY_APPNOTE)) {
     // A Home Screen app has its own storage and sign-in, separate from Safari's.
-    n.innerHTML = `<span>This Home Screen app keeps its own sign-in. Already have an account? Your passkey works here too.</span><button type="button" class="btn" data-note="signin">Sign in</button><button type="button" class="act quiet" data-note="hide-app">Not now</button>`;
+    n.innerHTML = `<span>This ${inApp() ? "app" : "Home Screen app"} keeps its own sign-in. Already have an account? Your passkey works here too.</span><button type="button" class="btn" data-note="signin">Sign in</button><button type="button" class="act quiet" data-note="hide-app">Not now</button>`;
     n.hidden = false; return;
   }
   if (acct.user) {
@@ -496,7 +496,7 @@ function renderAuth() {
     const app = isStandalone();
     html = `<p class="hint">An account keeps your ratings, watchlist and settings on every device, lets you make shared lists with friends, and gives you a public page if you want one.</p>
       ${pk ? "" : `<p class="err">This browser doesn’t support passkeys. Use a code below, or open the Dread List in a current browser.</p>`}
-      ${app ? `<p class="hint note">This Home Screen app has its own sign-in, separate from Safari. If you made your account in Safari, sign in here with the same passkey.</p>` : ""}
+      ${app ? `<p class="hint note">This ${inApp() ? "app" : "Home Screen app"} has its own sign-in, separate from Safari. If you made your account in Safari, sign in here with the same passkey.</p>` : ""}
       <div class="authcols${app ? " signin-first" : ""}">
         <form id="fCreate" class="authcol" novalidate>
           <h3>New here?</h3>

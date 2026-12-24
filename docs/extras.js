@@ -19,7 +19,7 @@ function renderWelcome() {
       <h1>Find tonight’s horror film.</h1>
       <p class="wel-lede">The Dread List learns your taste from what you rate, and shows you where every film streams in the UK tonight: on the services you pay for, on free TV, or to rent.</p>
       <div class="btns left"><button type="button" class="btn big" data-wel="start">Start browsing</button>${acct.server === true ? `<button type="button" class="btn ghost big" data-wel="signin">${app ? "Sign in" : "I have an account"}</button>` : ""}</div>
-      <p class="hint">No ads, no tracking, no passwords. Free, and nothing to install.</p>
+      <p class="hint">No ads, no tracking, no passwords.${app ? "" : " Free, and nothing to install."}</p>
     </div>
     <ol class="wel-steps">
       <li><b>Rate what you’ve seen</b><span>Scores out of ten teach it your taste: folk horror over slashers, slow burns over jump scares. It shows you why it thinks you’ll like each film.</span></li>
@@ -39,11 +39,21 @@ function leaveWelcome(then) {
 /* ---------- Getting started ---------- */
 let obStep = 0;
 function obStarters() {
-  // Well-known films most people have seen, to seed the model with a few quick scores.
-  return FILMS.filter(f => !f.gone && (f.iv || 0) > 150000 && passes(f, {basic: true})).sort((a, b) => (b.iv || 0) - (a.iv || 0)).slice(0, 14);
+  // Well-known films most people have seen, to seed the model with a few quick scores. Several subgenres, so five
+  // scores say something about each.
+  const all = FILMS.filter(f => !f.gone && (f.iv || 0) > 150000 && passes(f, {basic: true})).sort((a, b) => (b.iv || 0) - (a.iv || 0));
+  const n = new Map(), out = [];
+  for (const f of all) {
+    const k = ((f.tg || [])[0] || (f.ta || [])[0] || "");
+    if ((n.get(k) || 0) >= 3) continue;
+    n.set(k, (n.get(k) || 0) + 1);
+    out.push(f);
+    if (out.length === 18) break;
+  }
+  return out;
 }
-function startOnboarding() {
-  obStep = 0;
+function startOnboarding(step) {
+  obStep = step === 1 ? 1 : 0;
   renderOnboarding();
   showDlg($("xDlg"));
 }
@@ -58,8 +68,8 @@ function renderOnboarding() {
       <div class="group"><label class="sw"><span>Free TV counts too<small>BBC iPlayer, Channel 4, ITVX, My5, Tubi and more</small></span><input type="checkbox" class="tog" data-ob-free${cfg.free ? " checked" : ""}></label></div>`;
   } else if (obStep === 1) {
     const n = FILMS.filter(f => eff(f.id).s).length;
-    body = `<p class="ob-n">Step 2 of 3</p><p>Score anything you’ve seen out of ten. Five or six is plenty to get going; the more you rate, the sharper it gets. Skip the ones you haven’t seen.</p>
-      <p class="hint">${n ? `${plural(n, "film")} rated so far.` : "Nothing rated yet."}</p>
+    body = `<p class="ob-n">Step 2 of 3</p><p>Score anything you’ve seen out of ten. Five is enough to rank the list for you; the more you rate, the sharper it gets. Skip the ones you haven’t seen.</p>
+      <p class="hint">${n ? `${plural(n, "film")} rated so far.` : "Nothing rated yet."} On Letterboxd or IMDb? <button type="button" class="linkish" data-act="import">Import your ratings</button></p>
       <div class="list ob-list">${obStarters().map(f => `<div class="ob-row" data-id="${esc(f.id)}">${posterHTML(f, "pst", 40, 60)}<div class="ob-m"><p><b>${esc(f.t)}</b> <span class="yr">${esc(f.y || "")}</span></p>${rateHTML(f, eff(f.id).s || 0, !!eff(f.id).s)}</div></div>`).join("")}</div>`;
   } else {
     body = `<p class="ob-n">Step 3 of 3</p>
@@ -87,11 +97,13 @@ function endOnboarding() {
 /* After signing up: a short guide for people new to the Dread List (not for anyone bringing a list with them). */
 function maybeOnboard() {
   if (onboarded() || FILMS.filter(f => eff(f.id).s).length >= 5) return;
-  setTimeout(startOnboarding, 120);
+  setTimeout(() => startOnboarding(), 120);
 }
 
 /* ---------- Share cards ---------- */
-const filmURL = f => `${location.origin}/#film=${encodeURIComponent(f.id)}`;
+/* A film's public page, which has a title and picture for wherever the link is pasted. Films that only just joined from
+   TMDB don't have one until the nightly rebuild, so theirs open in the app. */
+const filmURL = f => `${location.origin}${f.added || f.gone || f.foreign || f.nh ? "/#film=" : "/film/"}${encodeURIComponent(f.id)}`;
 function shareBtnHTML(f) {
   return `<button type="button" class="act quiet share" data-share="${esc(f.id)}" title="Share this film">Share</button>`;
 }
@@ -160,8 +172,9 @@ async function drawCard(f) {
   ctx.textBaseline = "alphabetic";
   let big, word, col = HI;
   if (e.s) { big = `${e.s}/10`; word = SCORE_WORD[e.s].toUpperCase(); col = e.s >= 9 ? HI : e.s >= 7 ? "#B9C97A" : e.s >= 5 ? "#E2A646" : REC; }
-  else if (e.w) { big = `${f._m}%`; word = "ON MY WATCHLIST"; }
-  else { big = `${f._m}%`; word = "MATCH FOR ME"; }
+  else if (e.w && !cold()) { big = `${f._m}%`; word = "ON MY WATCHLIST"; }
+  else if (!cold()) { big = `${f._m}%`; word = "MATCH FOR ME"; }
+  else { big = typeof f.im === "number" ? f.im.toFixed(1) : "REC"; word = typeof f.im === "number" ? "ON IMDB" : "ONE TO WATCH"; }
   ctx.fillStyle = col; ctx.font = "400 190px VT323, monospace";
   ctx.fillText(big, tx - 6, py + 150);
   ctx.fillStyle = INK; ctx.font = "400 54px VT323, monospace";
@@ -217,7 +230,7 @@ async function openShare(id) {
 function wireExtras() {
   document.addEventListener("click", async e => {
     const w = e.target.closest("[data-wel]");
-    if (w) { if (w.dataset.wel === "start") leaveWelcome(startOnboarding); else leaveWelcome(() => openAuth("start")); return; }
+    if (w) { if (w.dataset.wel === "start") leaveWelcome(() => startOnboarding()); else leaveWelcome(() => openAuth("start")); return; }
     const s = e.target.closest("[data-share]");
     if (s) { openShare(s.dataset.share); return; }
     const o = e.target.closest("[data-act='onboard']");

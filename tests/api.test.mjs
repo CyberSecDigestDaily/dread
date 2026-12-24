@@ -97,7 +97,8 @@ const uniq = Math.random().toString(36).slice(2, 7);
     "BAD ID": {t: t0, s: 5},
     "tm1003": {t: "not a date", s: 5},
     "tm1004": {t: iso(86400 * 30), s: 4}
-  }, cfg: {svc: {nf: 1, pv: 1, hbo: 1, hbos: 1, evil: 1}, free: 1, hide: {spiders: 1}, theme: "dark", share: 1, en: 0, t: t0}});
+  }, cfg: {svc: {nf: 1, pv: 1, hbo: 1, hbos: 1, evil: 1}, free: 1, hide: {spiders: 1}, theme: "dark", share: 1, en: 0,
+    plan: [["2026-10-31", "tm2001"], ["31/10/2026", "tm2001"], ["2026-11-01", "../etc"], "junk", ["2026-11-02", "lake-mungo-2008", "extra"]], t: t0}});
   ok(r.status === 200 && r.data.rev >= 1, "push returns a revision", r.data);
   const films = r.data.films;
   ok(films["lake-mungo-2008"] && films["lake-mungo-2008"].s === 9 && films["lake-mungo-2008"].r === "loved", "rating stored with its tier");
@@ -106,6 +107,7 @@ const uniq = Math.random().toString(36).slice(2, 7);
   ok(!films["BAD ID"] && !films.tm1003, "bad ids and timestamps are dropped");
   ok(films.tm1004 && Date.parse(films.tm1004.t) <= Date.now() + 5000, "future timestamps are pulled back to now");
   ok(r.data.cfg && r.data.cfg.svc.nf === 1 && r.data.cfg.svc.hbo === 1 && r.data.cfg.svc.hbos === 1 && !r.data.cfg.svc.evil && r.data.cfg.hide.spiders === 1 && r.data.cfg.theme === "dark", "settings stored and cleaned (HBO Max Standard kept)", r.data.cfg);
+  ok(JSON.stringify(r.data.cfg.plan) === JSON.stringify([["2026-10-31", "tm2001"], ["2026-11-02", "lake-mungo-2008"]]), "planned nights sync, with anything malformed dropped", r.data.cfg.plan);
   const rev1 = r.data.rev;
   r = await don.post("/api/state", {since: rev1, films: {"lake-mungo-2008": {t: iso(-3600), s: 2}}});
   ok(!r.data.films["lake-mungo-2008"], "an older change loses (last writer wins)");
@@ -330,6 +332,38 @@ const uniq = Math.random().toString(36).slice(2, 7);
     r2 = await pho.post("/api/state", {since: 0, films: {"tm4040": {t: T, w: 1, f: {t: "Pool film", y: 2020, o: [["nf", "", null]], tp: "/abcdefgh.jpg"}}}});
     ok(r2.data.films.tm4040 && !r2.data.films.tm4040.f.o && !r2.data.films.tm4040.f.tp, "pool films' copies don't carry services or TMDB posters", r2.data.films.tm4040);
   }
+
+  section("Public pages (built by pages.py)");
+  const film = await fetch(BASE + "/film/lake-mungo-2008");
+  if (film.status === 404) console.log("  - skipped: run python pages.py first");
+  else {
+    const t = await film.text();
+    ok(film.status === 200 && t.includes("<h1>Lake Mungo") && t.includes('rel="canonical" href="https://dreadlist.co.uk/film/lake-mungo-2008"'), "a film has its own page");
+    ok(/default-src 'none'/.test(film.headers.get("content-security-policy") || "") && !film.headers.get("etag"), "with the site's security headers", Object.fromEntries(film.headers));
+    ok(!t.includes('name="robots"'), "a film we've written up can be found in search");
+    if (fs.data.on) {
+      ok(/<dt>Stream<\/dt><dd>Shudder, NOW Cinema<\/dd><dt>Free<\/dt><dd>Tubi<\/dd><dt>Rent or buy<\/dt><dd>Apple TV, Amazon<\/dd>/.test(t), "UK services come from TMDB", t.slice(t.indexOf('id="live"'), t.indexOf('id="live"') + 400));
+      ok(t.includes("&lt;unravels&gt;") && !t.includes("<unravels>"), "TMDB text is escaped");
+      ok(t.includes("JustWatch</a>") && t.includes("TMDB</a>") && t.includes("not endorsed or certified by TMDB"), "and both are credited");
+    }
+    const other = await (await fetch(BASE + "/film/tm123933")).text(), plain = (await (await fetch(BASE + "/data.json")).json()).films.find(f => !f.cur && !f.seed && f.jid && f.pop < 3);
+    ok(other.includes("Jaws"), "discovered films have pages too");
+    ok((await (await fetch(BASE + "/film/" + plain.id)).text()).includes('content="noindex, follow"'), "ones we haven't written up stay out of search", plain.id);
+    const gone = await fetch(BASE + "/film/not-a-film-1900");
+    ok(gone.status === 404 && (await gone.text()).includes("Nothing down here"), "a film that has left gets a proper 404 page");
+    ok((await fetch(BASE + "/film/%3Cscript%3E")).status === 404 && (await fetch(BASE + "/film/")).status === 404, "odd addresses are 404s");
+    const list = await fetch(BASE + "/lists/folk-horror"), lt = await list.text();
+    ok(list.status === 200 && (lt.match(/<li><span class="lp-n"/g) || []).length >= 10 && lt.includes('"@type": "ItemList"'), "lists are served");
+    ok((await fetch(BASE + "/lists")).status === 200 && (await fetch(BASE + "/lists/nope", {headers: {Accept: "text/html"}})).status === 404, "with an index, and 404s for the rest");
+    const map = await (await fetch(BASE + "/sitemap.xml")).text();
+    ok(map.includes("/film/lake-mungo-2008<") && map.includes("/lists/folk-horror<") && !map.includes("/film/" + plain.id + "<"), "the sitemap has the written-up pages only");
+  }
+  const robots = await (await fetch(BASE + "/robots.txt")).text();
+  ok(/Sitemap: https:\/\/dreadlist\.co\.uk\/sitemap\.xml/.test(robots) && /Disallow: \/api\//.test(robots) && /Disallow: \/u\//.test(robots), "robots.txt points at the sitemap and keeps crawlers off the API and profiles", robots);
+  ok(!(await (await fetch(BASE + "/")).text()).includes("noindex"), "the home page can be found in search");
+  const og = await fetch(BASE + "/og.png");
+  ok(og.status === 200 && og.headers.get("cross-origin-resource-policy") === "cross-origin", "share pictures can be loaded by other sites", og.headers.get("cross-origin-resource-policy"));
+  ok((await fetch(BASE + "/.well-known/assetlinks.json")).status === 404 && (await fetch(BASE + "/.well-known/apple-app-site-association")).status === 404, "no phone app is vouched for until one is set");
 
   section("Page");
   const page = await fetch(BASE + "/u/" + H.pho);

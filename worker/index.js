@@ -1,5 +1,5 @@
-/* Dread List Worker: serves the page (static assets) and the /api used for accounts, sync, shared lists, public
-   profiles and adding films from TMDB. Data lives in D1 (EU jurisdiction). One optional secret, TMDB_KEY, switches on
+/* Dread List Worker: serves the app and the public film pages and lists (static assets), and the /api used for accounts,
+   sync, shared lists, public profiles and adding films from TMDB. Data lives in D1 (EU jurisdiction). One optional secret, TMDB_KEY, switches on
    film search; nothing else needs a key. */
 
 import {HttpError} from "./util.js";
@@ -9,6 +9,7 @@ import * as auth from "./auth.js";
 import {getState, postState} from "./sync.js";
 import * as lists from "./lists.js";
 import {patchMe, deleteMe, exportMe, publicProfile, hints} from "./account.js";
+import {filmPage, notFound, appLinks} from "./pages.js";
 import {findStatus, browse, findSearch, findFilm, findAdded, addedFeed, tmdbImage} from "./find.js";
 
 /* [method, path pattern, handler(env, request, ctx, params, url)]. :name matches one path segment. */
@@ -91,8 +92,11 @@ Canonical: https://dreadlist.co.uk/.well-known/security.txt
 Policy: https://github.com/CyberSecDigestDaily/dread/security/policy
 `;
 const ROBOTS_TXT = `User-agent: *
+Allow: /api/img/
 Disallow: /api/
 Disallow: /u/
+
+Sitemap: https://dreadlist.co.uk/sitemap.xml
 `;
 const text = (body, maxAge) => new Response(body, {headers: {"Content-Type": "text/plain; charset=utf-8", "Cache-Control": `public, max-age=${maxAge}`}});
 
@@ -111,6 +115,9 @@ export default {
     }
     if (url.pathname === "/.well-known/security.txt") return withHeaders(text(SECURITY_TXT, 86400), "api");
     if (url.pathname === "/robots.txt") return withHeaders(text(ROBOTS_TXT, 86400), "api");
+    const links = url.pathname.startsWith("/.well-known/") ? appLinks(env, url.pathname) : null;
+    if (links) return withHeaders(links, "api");
+    if (url.pathname.startsWith("/film/")) return filmPage(env, url);
     if (url.pathname.startsWith("/api/")) {
       let res;
       try { res = await api(request, env, ctx, url); } catch (e) { res = errorResponse(e); }
@@ -122,6 +129,7 @@ export default {
       return withHeaders(res, "page");
     }
     const res = await env.ASSETS.fetch(request);
+    if (res.status === 404 && /\btext\/html\b/.test(request.headers.get("Accept") || "")) return notFound(env, url);
     return (res.headers.get("Content-Type") || "").startsWith("text/html") ? withHeaders(res, "page") : res;
   },
 

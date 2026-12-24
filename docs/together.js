@@ -58,7 +58,7 @@ function memberModels(detail) {
 }
 function groupScore(f, mm) {
   const q = typeof f._q === "number" ? f._q : quality(f);
-  const Ts = mm.map(m => m.you && typeof f._T === "number" ? f._T : fitOf(m.model, f).fit + neighbourBoost(m.sigOf, f).nb + q);
+  const Ts = mm.map(m => m.you && typeof f._T === "number" ? f._T : warmed(m.model.signals, fitOf(m.model, f).fit + neighbourBoost(m.sigOf, f).nb + q, f));
   const mean = Ts.reduce((a, b) => a + b, 0) / Ts.length, min = Math.min(...Ts);
   const J = 0.5 * mean + 0.5 * min;
   return {m: matchPct(J), J, per: Ts.map(matchPct)};
@@ -71,7 +71,8 @@ function tgRowHTML(f, g, mm, kind) {
   const e = eff(f.id);
   const per = mm.map((m, i) => {
     const me = m.get(f.id);
-    const v = me.s ? `${me.s}/10` : me.seen ? "seen" : me.x ? "passed" : `${g.per[i]}%`;
+    // Someone with only a handful of signals has no match worth showing yet; their picks lean on the editor's order.
+    const v = me.s ? `${me.s}/10` : me.seen ? "seen" : me.x ? "passed" : m.model.signals < WARM ? "new here" : `${g.per[i]}%`;
     return `<span class="mem${me.s ? " r" : ""}" title="${m.you ? "You" : "@" + esc(m.handle)}">${m.you ? "You" : "@" + esc(m.handle)} <b>${esc(v)}</b></span>`;
   }).join("");
   const flags = (f.fl || []).map(x => `<span class="f">${esc(FLAGS[x] || x)}</span>`).join("");
@@ -142,7 +143,8 @@ function renderListDetail(box) {
   box.innerHTML = `<p class="back"><a href="#together">← All shared lists</a></p>
     <div class="tg-title"><h2>${esc(d.list.name)}</h2>${owner ? `<button type="button" class="act quiet" data-tg="rename">Rename</button>` : ""}<button type="button" class="act quiet" data-tg="reload">Refresh</button></div>
     <p class="members">${d.members.map(m => `<span>${m.you ? "You" : "@" + esc(m.handle)}${m.owner ? " <small>(owner)</small>" : ""}</span>`).join("")}
-      <button type="button" class="act" data-tg="invite" aria-expanded="${tg.inviteOpen}">Invite someone</button></p>
+      <button type="button" class="act" data-tg="invite" aria-expanded="${tg.inviteOpen}">Invite someone</button>
+      <button type="button" class="act" data-pl="list">Plan nights</button></p>
     <div id="tgInvite" class="pair"${tg.inviteOpen ? "" : " hidden"}>${d.list.invite ? `<div id="tgQr" class="qr"></div><div>
       <p class="hint">Send this link to whoever you watch with. They’ll need an account (a passkey and ten seconds). If they use the Dread List as a Home Screen app, they can paste the link into Together there. Anyone with the link can join until you make a new one.</p>
       <p class="invite"><code>${esc(inviteURL(d))}</code></p>
