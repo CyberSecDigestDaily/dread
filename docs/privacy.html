@@ -26,7 +26,8 @@
   <ul>
     <li><b>The name you pick.</b> No email, no real name, no phone number, no password.</li>
     <li><b>Your passkeys’ public keys</b>, with the name you give each, when it was added and last used, and whether it syncs. The private half never leaves your device.</li>
-    <li><b>Your list:</b> ratings, watchlist, passes, planned nights and settings, with a compact copy of each film’s details so your list still makes sense after a film leaves the daily pool.</li>
+    <li><b>Your list:</b> ratings, watchlist, passes, diary dates, private notes, planned nights and settings, with a compact copy of each film’s details so your list still makes sense after a film leaves the daily pool.</li>
+    <li><b>Lists you make</b>, your votes on shared lists, and anyone you’ve blocked.</li>
     <li><b>Sessions:</b> one per signed-in browser, with a coarse label such as “Firefox on Windows” and when it was last used. The cookie holds a random token; the server stores only a hash of it. Sessions end after 30 days without use, and after 180 days at most.</li>
     <li><b>Recovery codes</b>, as hashes only.</li>
     <li><b>Abuse protection:</b> sign-in attempts are counted against a keyed hash of your IP address, which is never stored in the clear and is discarded after at most a day.</li>
@@ -36,11 +37,15 @@
   <h2>What other people can see</h2>
   <ul>
     <li><b>Nothing</b>, unless you choose to share.</li>
-    <li><b>Public page</b> (off by default): your name, ratings and watchlist at dreadlist.co.uk/u/your-name. Never your passes or any dates.</li>
-    <li><b>Shared lists:</b> when you join one, its other members can see your ratings, watchlist, passes and the content flags you hide, so the list can rank films for everyone. Leave and that stops.</li>
+    <li><b>Public page</b> (off by default): your name, ratings, watchlist and any lists you’ve made public, at dreadlist.co.uk/u/your-name. It also puts you in the yearly standings, which show your name and how many films you’ve logged this year. Never your passes, notes or any dates.</li>
+    <li><b>Your own lists</b> are private until you make a link. A public one shows its films, description and your name to anyone with the link. Make it private again and the page goes.</li>
+    <li><b>Shared lists:</b> when you join one, its other members can see your ratings, watchlist, passes, votes, the content flags you hide, and how many films you’ve logged this year, so the list can rank films for everyone. Never your notes or dates. Leave and that stops.</li>
     <li><b>Help grow the pool</b> (off by default): the nightly rebuild receives the ids of films you loved, liked, wanted or passed, pooled with everyone else who opted in, with no names, scores or dates.</li>
     <li><b>Films you add</b> from search join the pool for everyone. The server counts how many times each film was added, never who added it.</li>
   </ul>
+
+  <h2>Reporting and blocking</h2>
+  <p>Anyone can report a public page or list. We keep what was reported, the reason, and who sent it (your account, or a keyed hash of your IP address if you’re not signed in) until 90 days after it’s dealt with, and never tell the person who sent it. When you block someone, you stop seeing each other’s public pages, and they come off shared lists you own. They aren’t told.</p>
 
   <h2>Importing from Letterboxd or IMDb</h2>
   <p>Your export file is read on your device and never uploaded. Only the films you choose to import join your list, which then works like the rest of it: in your browser, or in your account if you have one.</p>

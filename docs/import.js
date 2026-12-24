@@ -42,7 +42,7 @@ async function unzipCSVs(buf) {
     const name = new TextDecoder().decode(u8.subarray(p + 46, p + 46 + nameLen));
     p += 46 + nameLen + v.getUint16(p + 30, true) + v.getUint16(p + 32, true);
     // Only the top-level lists: not the deleted, orphaned or likes folders Letterboxd also includes.
-    if (!/^(ratings|watched|watchlist)\.csv$/i.test(name) || full > IMP_MAX) continue;
+    if (!/^(ratings|watched|watchlist|diary)\.csv$/i.test(name) || full > IMP_MAX) continue;
     const from = at + 30 + v.getUint16(at + 26, true) + v.getUint16(at + 28, true), data = u8.subarray(from, from + size);
     if (method === 0) out.push({name, text: new TextDecoder().decode(data)});
     else if (method === 8) {
@@ -52,7 +52,7 @@ async function unzipCSVs(buf) {
   }
   return out;
 }
-/* One film from an export: {t, y, imdb, s (1–10), want, at}. */
+/* One film from an export: {t, y, imdb, s (1–10), want, at, on (the day it was watched, from Letterboxd's diary)}. */
 function readExport(name, text) {
   const {head, rows} = parseCSV(text), has = h => head.includes(h);
   const film = r => ({t: r.Name || r.Title || r["Original Title"] || "", y: parseInt(r.Year, 10) || 0});
@@ -66,8 +66,9 @@ function readExport(name, text) {
   if (has("Letterboxd URI") && has("Name")) {
     const want = /watchlist/i.test(name);
     return rows.filter(r => r.Name).map(r => {
+      const on = /^\d{4}-\d{2}-\d{2}$/.test(r["Watched Date"] || "") ? r["Watched Date"] : "";  // diary.csv
       const s = has("Rating") ? Math.round(Number(r.Rating) * 2) || 0 : 0; // half stars, 0.5 to 5
-      return Object.assign(film(r), {s: s >= 1 && s <= 10 ? s : 0, want: want && !s, at: r.Date || ""});
+      return Object.assign(film(r), {s: s >= 1 && s <= 10 ? s : 0, want: want && !s, at: r.Date || "", on});
     });
   }
   return null;
@@ -89,16 +90,17 @@ function importPlan(films) {
     return null;
   };
   // A film can be in several of the files (watched, rated, on the watchlist): the most telling one wins.
-  const best = new Map(), total = new Set();
+  const best = new Map(), total = new Set(), days = new Map();
   const weight = x => x.s ? 3 : x.want ? 1 : 2;
   for (const x of films) {
     total.add(x.imdb || foldKey(x.t) + "|" + x.y);
     const f = find(x);
     if (!f) continue;
+    if (x.on) days.set(f.id, (days.get(f.id) || new Set()).add(x.on));
     const cur = best.get(f.id);
     if (!cur || weight(x) > weight(cur)) best.set(f.id, x);
   }
-  const plan = {total: total.size, scores: [], seen: [], wants: [], kept: 0};
+  const plan = {total: total.size, scores: [], seen: [], wants: [], kept: 0, days, nDays: [...days.values()].reduce((n, d) => n + d.size, 0)};
   for (const [id, x] of best) {
     const e = eff(id);
     if (e.s || (e.seen && !x.s) || (x.want && (e.w || e.x || e.seen))) { plan.kept++; continue; }
@@ -115,8 +117,16 @@ function applyImport(plan) {
     e.f = snap(BY.get(x.id));
     state.films[x.id] = Object.assign({t: new Date(base + i).toISOString()}, e);
   });
+  // Diary dates go on everything they belong to, including films that were already here.
+  const dated = [];
+  for (const [id, set] of plan.days) {
+    const e = eff(id);
+    if (!isDone(e)) continue;
+    state.films[id] = Object.assign({}, e, {d: [...new Set([...set, ...(e.d || [])])].sort().reverse().slice(0, 60)}, all.some(x => x.id === id) ? {} : {t: nowISO()});
+    dated.push(id);
+  }
   saveLocal();
-  queuePush(all.map(x => x.id));
+  queuePush([...new Set(all.map(x => x.id).concat(dated))]);
   refresh();
   return was && !cold();
 }
@@ -145,7 +155,7 @@ function renderImport(err) {
   }
   const n = p.scores.length + p.seen.length + p.wants.length, line = (c, one, many, what) => c ? `<li><b>${c.toLocaleString("en-GB")}</b> ${c === 1 ? one : many}${what}</li>` : "";
   $("xBox").innerHTML = n ? `<p>Found in your ${plural(p.total, "film")}:</p>
-      <ul class="imp-n">${line(p.scores.length, "horror film", "horror films", " you’ve scored")}${line(p.seen.length, "more", "more", " you’ve seen without a score")}${line(p.wants.length, "film", "films", " for your watchlist")}</ul>
+      <ul class="imp-n">${line(p.scores.length, "horror film", "horror films", " you’ve scored")}${line(p.seen.length, "more", "more", " you’ve seen without a score")}${line(p.wants.length, "film", "films", " for your watchlist")}${line(p.nDays, "diary date", "diary dates", "")}</ul>
       ${p.kept ? `<p class="hint">${plural(p.kept, "film")} already in your list, left as ${p.kept === 1 ? "it is" : "they are"}.</p>` : ""}
       <div class="btns left"><button type="button" class="btn" data-imp="go">Import ${plural(n, "film")}</button><button type="button" class="btn ghost" data-imp="again">Choose another file</button></div>`
     : `<p>${p.kept ? `Everything that matched is already in your list (${plural(p.kept, "film")}).` : `None of the ${plural(p.total, "film")} in that file are horror films in the Dread List.`}</p>
@@ -164,6 +174,8 @@ async function readImportFiles(files) {
       for (const part of parts) { const got = readExport(part.name, part.text); if (got) films.push(...got); }
     }
     if (!films.length) throw new Error("That doesn’t look like a Letterboxd or IMDb export. Letterboxd’s is a ZIP; IMDb’s is a CSV.");
+    // The lesser-known films have to be here before anything can match them.
+    await Promise.race([loadMore(), new Promise(ok => setTimeout(ok, 8000))]);
     imp.plan = importPlan(films);
   } catch (e) { err = (e && e.message) || "That file couldn’t be read."; }
   imp.busy = false;

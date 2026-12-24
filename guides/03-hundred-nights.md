@@ -34,4 +34,4 @@ Everything you’ve been saving. Alternate heavy and light, keep long films for 
 - **Plan in one sitting.** Deciding every night is what kills it. The [planner](/#plan) fills all 100 in one go, free, and no two alike in a row.
 - **Build in rubbish.** You need bad films to enjoy the good ones. Put them on Mondays.
 - **Score as you go.** By mid-September the Dread List will know your taste well enough to pick the rest better than you can.
-- **Bring a friend.** Two people on a [shared list](/#together) are much less likely to stop.
+- **Bring a friend.** Two people on a shared list are much less likely to stop. [Together](/#together) keeps score.

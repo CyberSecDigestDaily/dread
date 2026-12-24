@@ -776,6 +776,43 @@ dialog input[type="password"], dialog input[type="text"]{width:100%; padding:9px
   .pl-row .seg button{flex:1 1 0; padding:9px 4px}
 }
 
+/* Diary, lists and Rewind, under Rated. */
+.subnav{margin:14px 0 18px; display:flex; width:100%; max-width:460px}
+.subnav a{flex:1 1 0; text-align:center; text-decoration:none; padding:9px 8px; font-size:14px; color:var(--muted); border-right:1px solid var(--rule)}
+.subnav a:last-child{border-right:0}
+.subnav a[aria-current="page"]{background:var(--ink); color:var(--bg)}
+.subnav a:focus-visible{outline-offset:-3px}
+.dy-dates{list-style:none; margin:0 0 10px; padding:0; display:flex; flex-wrap:wrap; gap:8px}
+.dy-dates li{display:inline-flex; align-items:center; gap:6px; border:1px solid var(--rule); border-radius:3px; padding:0 0 0 10px; font-size:14px}
+.dy-dates small{color:var(--muted)}
+.dy-dates button{all:unset; cursor:pointer; padding:8px 11px; color:var(--muted)}
+.dy-dates button:hover{color:var(--ink)} .dy-dates button:focus-visible{outline:2px solid var(--hi); outline-offset:-2px}
+.dy .btns{align-items:center}
+.dy-on{display:inline-flex; align-items:center; gap:8px; font-size:14px; color:var(--muted)}
+.dy-on input, .ml-add input, #elName{padding:8px 10px; border:1px solid var(--rule); border-radius:3px; background:var(--panel); font-size:16px; min-height:40px; color:var(--ink)}
+.dy-l{display:block; margin:14px 0 6px; font-size:14px; color:var(--muted)}
+.dy textarea, #elNote{width:100%; box-sizing:border-box; padding:10px; border:1px solid var(--rule); border-radius:3px; background:var(--panel); color:var(--ink); font:inherit; font-size:16px; resize:vertical}
+#elName{width:100%; box-sizing:border-box}
+.why .dy-n{flex-basis:100%; font-style:italic; white-space:pre-line; border:0; padding:0}
+.film .m.rank b{color:var(--muted)}
+.ml-rank{max-width:460px; margin:14px 0}
+.ml-add{max-width:460px; margin:0 0 14px} .ml-add label{display:block; font-size:14px; color:var(--muted); margin:0 0 6px} .ml-add input{width:100%; box-sizing:border-box}
+.ml-hits{list-style:none; margin:6px 0 0; padding:0; border:1px solid var(--rule); border-radius:3px}
+.ml-hits li{display:grid; grid-template-columns:34px 1fr auto; gap:10px; align-items:center; padding:7px 10px; border-bottom:1px solid var(--rule)}
+.ml-hits li:last-child{border-bottom:0} .ml-hits .pst{width:34px; height:51px} .ml-hits small{color:var(--muted)}
+.rw-facts{list-style:none; margin:20px 0; padding:0; max-width:620px}
+.rw-facts li{display:flex; justify-content:space-between; gap:18px; padding:11px 0; border-bottom:1px solid var(--rule)}
+.rw-facts li > span{color:var(--muted); flex:none} .rw-facts b{font-weight:600; text-align:right} .rw-facts small{color:var(--muted); font-weight:400}
+.board{list-style:none; counter-reset:b; margin:10px 0 0; padding:0; max-width:460px}
+.board li{counter-increment:b; display:flex; gap:14px; padding:9px 0; border-bottom:1px solid var(--rule)}
+.board li::before{content:counter(b); min-width:22px; font:400 22px/1.1 var(--f-osd); color:var(--muted)}
+.board li span{flex:1 1 auto} .board b{font-weight:600}
+.tg-board{margin:26px 0} .tg-board h2{font-size:17px; margin:0}
+.tg-pick{display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; margin:12px 0}
+.tg-pick p{margin:0; display:flex; align-items:center; gap:9px; font-size:17px} .tg-pick .rec{flex:none}
+.act.vote[aria-pressed="true"]{background:var(--ink); color:var(--bg); border-color:var(--ink)}
+.toast #toastDo{white-space:nowrap}
+
 /* Public pages: one per film, and the lists. */
 .pub .top-in{flex-wrap:nowrap; justify-content:space-between}
 .pnav{display:flex; align-items:center; gap:18px; flex:1 1 auto; padding-bottom:8px}

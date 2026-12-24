@@ -18,6 +18,7 @@ function rowsToFilms(rows) {
     if (r.w) e.w = 1;
     if (r.x) e.x = 1;
     if (r.src) e.src = r.src;
+    if (r.xt) { try { const x = JSON.parse(r.xt); if (x.d) e.d = x.d; if (x.n) e.n = x.n; } catch (err) { /* skip */ } }
     if (r.f) { try { e.f = JSON.parse(r.f); } catch (err) { /* skip a bad copy */ } }
     films[r.film_id] = e;
   }
@@ -27,7 +28,7 @@ function rowsToFilms(rows) {
 async function changesSince(env, userId, since) {
   const [u, rows] = await env.DB.batch([
     env.DB.prepare("SELECT rev, cfg, cfg_t, cfg_rev FROM users WHERE id = ?").bind(userId),
-    env.DB.prepare("SELECT film_id, t, s, seen, w, x, src, f FROM entries WHERE user_id = ? AND rev > ?").bind(userId, since)
+    env.DB.prepare("SELECT film_id, t, s, seen, w, x, src, f, xt FROM entries WHERE user_id = ? AND rev > ?").bind(userId, since)
   ]);
   const user = u.results[0];
   if (!user) throw new HttpError(401, "signed_out", "Sign in first.");
@@ -69,13 +70,14 @@ export async function postState(env, request, ctx) {
     if (batch.length) {
       // One statement for the whole batch: rows come in as a JSON array, and a row only replaces an older one.
       stmts.push(env.DB.prepare(
-        `INSERT INTO entries (user_id, film_id, t, s, seen, w, x, src, f, rev)
+        `INSERT INTO entries (user_id, film_id, t, s, seen, w, x, src, f, xt, rev)
          SELECT ?1, json_extract(value, '$.id'), json_extract(value, '$.t'), json_extract(value, '$.s'),
                 json_extract(value, '$.seen'), json_extract(value, '$.w'), json_extract(value, '$.x'),
-                json_extract(value, '$.src'), json_extract(value, '$.f'), (SELECT rev FROM users WHERE id = ?1)
+                json_extract(value, '$.src'), json_extract(value, '$.f'), json_extract(value, '$.xt'), (SELECT rev FROM users WHERE id = ?1)
            FROM json_each(?2) WHERE true
          ON CONFLICT(user_id, film_id) DO UPDATE SET t = excluded.t, s = excluded.s, seen = excluded.seen, w = excluded.w,
-            x = excluded.x, src = excluded.src, f = COALESCE(excluded.f, entries.f), rev = excluded.rev
+            x = excluded.x, src = excluded.src, f = COALESCE(excluded.f, entries.f), rev = excluded.rev,
+            xt = CASE WHEN excluded.seen = 1 THEN COALESCE(excluded.xt, entries.xt) END
          WHERE excluded.t > entries.t`).bind(s.user_id, JSON.stringify(batch)));
     }
     if (cfg) {

@@ -276,7 +276,7 @@ async function enterAccount(user, opts) {
     state = normState({cfg: Object.assign({}, guest.cfg, {t: ""})});
     acct.rev = 0; acct.dirty = new Set(); acct.cfgDirty = false;
   }
-  if (o.created) { state.cfg = Object.assign({}, guest.cfg, {t: nowISO()}); acct.cfgDirty = true; }
+  if (o.created) { state.cfg = Object.assign({}, guest.cfg, {t: nowISO()}); acct.cfgDirty = true; adoptGuestLists(); }
   cfg = state.cfg;
   persistState();
   await pullNow(true);
@@ -308,6 +308,7 @@ function importGuest() {
   queuePush(ids);
   store.del(KEY_STATE);
   dropLegacyCreds();
+  adoptGuestLists();
   refresh({keepBar: true});
   return ids.length;
 }
@@ -701,7 +702,8 @@ function renderAccountBox() {
     <div class="btns left"><button type="button" class="btn ghost" data-acct="sync">Sync now</button><button type="button" class="btn ghost" data-acct="signout">Sign out</button></div></div>
     <details class="acct-sec" data-sec="profile"><summary>Name and sharing</summary>
       <form id="fHandle" class="row" novalidate><label for="acHandle">Name</label><input id="acHandle" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" value="${esc(u.handle)}" maxlength="20"><button type="submit" class="btn ghost">Rename</button></form>
-      <label class="sw"><span>Public page<small>Your ratings and watchlist at <a href="/u/${esc(u.handle)}" data-acct="open-profile">dreadlist.co.uk/u/${esc(u.handle)}</a>, never passes or dates. Anyone with the link can see it.</small></span><input type="checkbox" class="tog" id="acPublic"${u.public ? " checked" : ""}></label>
+      <label class="sw"><span>Public page<small>Your ratings and watchlist at <a href="/u/${esc(u.handle)}" data-acct="open-profile">dreadlist.co.uk/u/${esc(u.handle)}</a>, never passes or dates. Anyone with the link can see it, and you join this year’s standings.</small></span><input type="checkbox" class="tog" id="acPublic"${u.public ? " checked" : ""}></label>
+      ${u.hidden ? `<p class="note">Your public page has been reported, so it’s hidden while someone looks at it.</p>` : ""}
       ${u.public ? `<div class="btns left"><button type="button" class="btn ghost" data-acct="share-profile">Share my list</button><button type="button" class="btn ghost" data-acct="copy-profile">Copy link</button></div>` : ""}
       <label class="sw"><span>Help grow the pool<small>The nightly rebuild gets the ids of films you loved, liked, wanted or passed (no name, scores or dates) and pulls in more like them for everyone.</small></span><input type="checkbox" class="tog" id="acShare"${cfg.share === 1 ? " checked" : ""}></label>
     </details>
@@ -713,6 +715,8 @@ function renderAccountBox() {
       <ul class="klist" id="sessList"><li class="hint">Loading…</li></ul>
       <div class="btns left"><button type="button" class="btn ghost" data-acct="revoke-others">Sign out everywhere else</button></div>
     </details>
+    <details class="acct-sec" data-sec="blocked"><summary>Blocked people</summary><ul class="klist" id="blockList"><li class="hint">Loading…</li></ul></details>
+    ${modHTML()}
     <details class="acct-sec" data-sec="codes"><summary>Recovery codes</summary>
       <p class="hint">${u.recoveryLeft !== undefined ? `${plural(u.recoveryLeft, "code")} left. ` : ""}Each signs you in once if you lose your passkeys. Making new ones cancels the old.</p>
       <div class="btns left"><button type="button" class="btn ghost" data-acct="new-codes">Make new codes</button></div>
@@ -725,6 +729,8 @@ function renderAccountBox() {
     <p class="err" id="acErr" hidden></p>`;
   wasOpen.forEach(k => { const x = box.querySelector(`details[data-sec="${k}"]`); if (x) x.open = true; });
   if (wasOpen.includes("keys")) loadKeys();
+  if (wasOpen.includes("blocked")) loadBlocks();
+  if (wasOpen.includes("mod")) loadMod();
   if (data) {
     data.innerHTML = `<div class="btns left"><a class="btn ghost" href="/api/me/export" download>Download everything in your account</a></div>
       <details class="acct-sec"><summary>Moving from the old encrypted sync?</summary>
@@ -782,7 +788,10 @@ function qrSVG(text) {
 }
 function wireAccountBox() {
   const d = $("settings");
-  d.addEventListener("toggle", e => { if (e.target.matches && e.target.matches('details[data-sec="keys"]') && e.target.open) loadKeys(); }, true);
+  d.addEventListener("toggle", e => {
+    const load = e.target.open && {keys: loadKeys, blocked: loadBlocks, mod: loadMod}[e.target.dataset && e.target.dataset.sec];
+    if (load) load();
+  }, true);
   d.addEventListener("change", async e => {
     const t = e.target;
     if (t.id === "acPublic") {

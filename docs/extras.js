@@ -23,8 +23,9 @@ function renderWelcome() {
     </div>
     <ol class="wel-steps">
       <li><b>Rate what you’ve seen</b><span>Scores out of ten teach it your taste: folk horror over slashers, slow burns over jump scares. It shows you why it thinks you’ll like each film.</span></li>
-      <li><b>Watch tonight</b><span>Your best unseen match on Netflix, Prime Video, NOW, Shudder or free TV, with a link straight to it. Plus what’s new and what’s leaving soon.</span></li>
+      <li><b>Watch tonight</b><span>Your best unseen match on ${esc(andList(OWNABLE.filter(k => SVC[k] && k !== "hbos").slice(0, 3).map(k => SVC[k].n)) || "the services you pay for")} and the rest, or free, with a link to watch it. In the mood for something weird, or something gentle? Say so.</span></li>
       <li><b>Watch together</b><span>Shared lists rank films for everyone on them, so nobody gets stuck with a film they’ll hate.</span></li>
+      <li><b>Plan a season</b><span>Fill 12 nights of Christmas, all of October, or a hundred nights to Halloween. Then keep a diary, and look back on your year.</span></li>
     </ol>
     ${picks.length ? `<section class="strip wel-peek"><h2>Streaming tonight</h2><p class="sub">A few hand-picked favourites, streaming ${esc(inPlace())} right now</p>
       <ol>${picks.map(f => `<li><button type="button" data-act="openid" data-id2="${esc(f.id)}" aria-haspopup="dialog">${posterHTML(f, "", 56, 84)}<span class="st">${esc(f.t)}<small>${esc(f.y || "")}</small></span><span class="when">${esc(ownName((avail(f).own[0] || avail(f).free[0] || [""])[0]))}</span></button></li>`).join("")}</ol></section>` : ""}
@@ -57,6 +58,7 @@ function startOnboarding(step) {
   renderOnboarding();
   showDlg($("xDlg"));
 }
+const obSvc = k => `<label class="sw${k === "hbos" ? " sub" : ""}"><span>${svcLabelHTML(k)}</span><input type="checkbox" class="tog" data-ob-svc="${esc(k)}"${cfg.svc[k] ? " checked" : ""}></label>`;
 function renderOnboarding() {
   const d = $("xDlg");
   d.dataset.kind = "onboard";
@@ -64,7 +66,7 @@ function renderOnboarding() {
   let body = "";
   if (obStep === 0) {
     body = `<p class="ob-n">Step 1 of 3</p><p>Which streaming services do you pay for? Films on these count as <b>watch tonight</b>, and they’re the first link on every film.</p>
-      <div class="group">${OWNABLE.map(k => `<label class="sw${k === "hbos" ? " sub" : ""}"><span>${svcLabelHTML(k)}</span><input type="checkbox" class="tog" data-ob-svc="${k}"${cfg.svc[k] ? " checked" : ""}></label>`).join("")}</div>
+      <div class="group">${(([top, rest]) => top.map(obSvc).join("") + (rest.length ? `<details class="more-own"><summary>${plural(rest.length, "more service")}</summary>${rest.map(obSvc).join("")}</details>` : ""))(topServices())}</div>
       <div class="group"><label class="sw"><span>Free TV counts too<small>${esc(freeNames(5))}</small></span><input type="checkbox" class="tog" data-ob-free${cfg.free ? " checked" : ""}></label></div>`;
   } else if (obStep === 1) {
     const n = FILMS.filter(f => eff(f.id).s).length;
@@ -78,6 +80,7 @@ function renderOnboarding() {
         <li><b>Want</b>, <b>Pass</b> and <b>Seen it</b> each teach it something. Tap any film for the full story, where to watch and why it’s ranked there.</li>
         <li><b>Watch tonight</b> is your best unseen match on the services you pay for, or free TV. <b>Another</b> rolls a new one.</li>
         <li><b>Together</b> makes a shared list with your partner or friends, ranked for all of you.</li>
+        <li><b>Rated</b> keeps your scores, your diary, your own lists and a look back at your year.</li>
         <li>Missing a film? Search for it and choose <b>Search every film</b> to add it.</li>
       </ul>
       ${/iPhone|iPad/.test(navigator.userAgent) && !isStandalone() ? `<p class="note">Tip: in Safari, tap Share, then <b>Add to Home Screen</b>, and the Dread List opens like an app.</p>` : ""}
@@ -103,7 +106,7 @@ function maybeOnboard() {
 /* ---------- Share cards ---------- */
 /* A film's public page, which has a title and picture for wherever the link is pasted. Films that only just joined from
    TMDB don't have one until the nightly rebuild, so theirs open in the app. */
-const filmURL = f => `${location.origin}${f.added || f.gone || f.foreign || f.nh || f.deep ? "/#film=" : "/film/"}${encodeURIComponent(f.id)}`;
+const filmURL = f => `${location.origin}${f.added || f.gone || f.foreign || f.nh ? "/#film=" : "/film/"}${encodeURIComponent(f.id)}`;
 function shareBtnHTML(f) {
   return `<button type="button" class="act quiet share" data-share="${esc(f.id)}" title="Share this film">Share</button>`;
 }

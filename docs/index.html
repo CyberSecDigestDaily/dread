@@ -40,6 +40,7 @@
 <script src="/extras.js" defer></script>
 <script src="/import.js" defer></script>
 <script src="/plan.js" defer></script>
+<script src="/diary.js" defer></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to the list</a>
@@ -97,6 +98,18 @@
   <section id="view-rated" class="view" hidden aria-label="Rated">
     <div class="rated-head" id="ratedHead"></div>
     <div class="list" id="listRated"></div>
+  </section>
+
+  <section id="view-diary" class="view" hidden aria-label="Diary">
+    <div id="diary"></div>
+  </section>
+
+  <section id="view-mylists" class="view" hidden aria-label="Your lists">
+    <div id="mylists"></div>
+  </section>
+
+  <section id="view-rewind" class="view" hidden aria-label="Rewind">
+    <div id="rewind"></div>
   </section>
 
   <section id="view-together" class="view" hidden aria-label="Together">
@@ -246,6 +259,6 @@
   </div>
 </dialog>
 
-<div class="toast" id="toast" role="status" aria-live="polite" popover="manual" hidden><span id="toastText"></span><button type="button" id="toastUndo">Undo</button></div>
+<div class="toast" id="toast" role="status" aria-live="polite" popover="manual" hidden><span id="toastText"></span><button type="button" id="toastDo" hidden></button><button type="button" id="toastUndo">Undo</button></div>
 </body>
 </html>

@@ -255,6 +255,112 @@ const uniq = Math.random().toString(36).slice(2, 7);
   ok(r.data.list.owner === true, "ownership passes to the other member");
   ok((await pho.del(`/api/lists/${L.id}`)).status === 200, "new owner deletes the list");
 
+  section("The diary");
+  {
+    const don = donPhone;
+    const T = iso(-30), day = iso().slice(0, 10);
+    let r = await don.post("/api/state", {since: 0, films: {
+      "tm3001": {t: T, s: 9, seen: 1, f: {t: "Diary Film", y: 2020, rn: 95}, d: [day, "2026-01-02", "2026-01-02", "not a day", "2026-02-31", "3026-01-01"], n: "  With Phoebe. <b>Loved</b> it.  "},
+      "tm3002": {t: T, w: 1, f: {t: "Only Wanted", y: 2020}, d: [day], n: "no"}}});
+    let e = r.data.films.tm3001;
+    ok(e && JSON.stringify(e.d) === JSON.stringify([day, "2026-01-02"]) && e.n === "With Phoebe. <b>Loved</b> it.", "dates are checked and sorted, newest first, and a note is kept", e);
+    ok(!r.data.films.tm3002.d && !r.data.films.tm3002.n, "a film you haven't seen has no diary");
+    r = await don.post("/api/state", {since: 0, films: {"tm3001": {t: iso(-20), s: 8, seen: 1}}});
+    ok(r.data.films.tm3001.s === 8 && r.data.films.tm3001.d.length === 2 && r.data.films.tm3001.n, "an older app changing the score leaves the diary alone", r.data.films.tm3001);
+    r = await don.post("/api/state", {since: 0, films: {"tm3001": {t: iso(-10), s: 8, seen: 1, d: [day], n: ""}}});
+    ok(r.data.films.tm3001.d.length === 1 && !r.data.films.tm3001.n, "clearing a note and a date clears them", r.data.films.tm3001);
+    await don.patch("/api/me", {public: false});
+    const pub = await anon.get("/api/u/" + H.don);
+    await don.patch("/api/me", {public: true});
+    const seen = await anon.get("/api/u/" + H.don);
+    ok(pub.status === 404 && seen.status === 200 && seen.data.films.tm3001 && !JSON.stringify(seen.data).includes(day), "a public page never shows dates or notes");
+    ok((await don.get("/api/me/export")).data.films.tm3001.d.length === 1, "the diary is in your download");
+    r = await don.post("/api/state", {since: 0, films: {"tm3001": {t: iso(-5)}}});
+    ok(!r.data.films.tm3001.d, "clearing the film clears its diary");
+    r = await don.post("/api/state", {since: 0, films: {"tm3001": {t: iso(-4), s: 8, seen: 1, d: [day]}, "tm3003": {t: iso(-4), s: 7, seen: 1, d: ["2025-03-03"], f: {t: "Last Year", y: 2020}}}});
+    const st = await anon.get("/api/standings");
+    ok(st.data.year === new Date().getUTCFullYear() && (st.data.people.find(p => p.handle === H.don) || {}).n === 1 && !st.data.people.some(p => p.handle === H.pho), "standings count this year's diary, for public pages only", st.data);
+  }
+
+  section("Your own lists");
+  {
+    const don = donPhone;
+    const id = "Ab_-12345678", film = {t: "Lake Mungo", y: 2008, dir: ["Joel Anderson"], g: "L", rn: 87, jid: "tm42679", px: 1, d: "synopsis", jw: "/uk/movie/x"};
+    const body = {name: "Best <endings>", note: "In order.", ranked: true, public: false, t: iso(), films: [{id: "lake-mungo-2008", f: film}, {id: "lake-mungo-2008", f: film}, {id: "../x", f: film}, {id: "tm1", f: {}}]};
+    ok((await anon.put("/api/mylists/" + id, body)).status === 401, "lists need an account");
+    ok((await don.put("/api/mylists/short", body)).status === 404, "with a proper id");
+    let r = await don.put("/api/mylists/" + id, body);
+    ok(r.status === 200, "a list can be saved", r.data);
+    r = await don.get("/api/mylists");
+    ok(r.data.lists.length === 1 && r.data.lists[0].films.length === 1 && !r.data.lists[0].films[0].f.d && !r.data.lists[0].films[0].f.jw, "with each film once, and only what a list needs", r.data);
+    ok((await anon.get("/api/l/" + id)).status === 404 && (await fetch(BASE + "/l/" + id)).status === 404, "private until you say so");
+    ok((await pho.put("/api/mylists/" + id, body)).status === 404, "nobody else can write to it");
+    await don.put("/api/mylists/" + id, Object.assign({}, body, {public: true}));
+    r = await anon.get("/api/l/" + id);
+    ok(r.status === 200 && r.data.by === H.don && r.data.films.length === 1, "then anyone with the link can read it", r.data);
+    const page = await fetch(BASE + "/l/" + id), html = await page.text();
+    ok(page.status === 200 && html.includes("Best &lt;endings&gt;, by @" + H.don) && !html.includes("<endings>") && /noindex/.test(html) && html.includes('href="/film/lake-mungo-2008"') && /default-src 'none'/.test(page.headers.get("content-security-policy")), "on a page of its own, safely");
+    ok((await anon.get("/api/u/" + H.don)).data.lists.length === 1, "and it shows on their public page");
+    ok((await don.put("/api/mylists/" + id, Object.assign({}, body, {public: true, name: "k" + "ikes"}))).status === 400, "a public list can't have a slur for a name");
+    ok((await don.put("/api/mylists/" + id, Object.assign({}, body, {public: true, name: "Nazi zombies and Scunthorpe"}))).status === 200, "but horror is allowed to be horror");
+    ok((await don.get("/api/me/export")).data.lists.length === 1, "lists are in your download");
+    ok((await don.del("/api/mylists/" + id)).status === 200 && (await anon.get("/api/l/" + id)).status === 404, "deleting it takes the page down");
+  }
+
+  section("Voting, blocking and reporting");
+  {
+    const don = donPhone;
+    const l = (await don.post("/api/lists", {name: "Votes"})).data;
+    await pho.post("/api/lists/join", {list: l.id, invite: l.invite});
+    const at = `/api/lists/${l.id}/items/lake-mungo-2008`;
+    ok((await don.put(at + "/vote", {on: true})).status === 404, "you can only vote for what's on the list");
+    await don.put(at, {f: {t: "Lake Mungo", y: 2008}});
+    await don.put(at + "/vote", {on: true}); await don.put(at + "/vote", {on: true});
+    let r = await pho.put(at + "/vote", {on: true});
+    ok(r.data.votes.length === 2 && r.data.votes.includes(H.don) && r.data.votes.includes(H.pho), "one vote each", r.data);
+    ok((await anon.put(at + "/vote", {on: true})).status === 401, "members only");
+    r = await pho.put(at + "/vote", {on: false});
+    ok(r.data.votes.length === 1, "and you can take it back");
+    r = await pho.get("/api/lists/" + l.id);
+    ok(r.data.items[0].votes[0] === H.don && r.data.members.find(m => m.handle === H.don).year === 1, "everyone on the list sees the votes and the year's tally", r.data.items);
+    await don.patch(at, {watched: true});
+    ok((await don.get("/api/lists/" + l.id)).data.items[0].votes.length === 0, "watching it clears its votes");
+
+    ok((await pho.put("/api/blocks/" + H.pho)).status === 400 && (await pho.put("/api/blocks/nobody-here")).status === 404, "you can't block yourself, or nobody");
+    await don.put("/api/blocks/" + H.pho);
+    ok((await pho.get("/api/lists/" + l.id)).status === 404, "blocking someone takes them off your shared lists");
+    ok((await pho.get("/api/u/" + H.don)).status === 404 && (await anon.get("/api/u/" + H.don)).status === 200, "and hides your page from them, not from everyone");
+    ok((await pho.post("/api/lists/join", {list: l.id, invite: l.invite})).status === 400, "they can't come back with the old link");
+    ok((await don.get("/api/blocks")).data.blocked[0] === H.pho, "you can see who you've blocked");
+    await don.del("/api/blocks/" + H.pho);
+    ok((await pho.get("/api/u/" + H.don)).status === 200, "and unblock them");
+
+    ok((await anon.post("/api/report", {kind: "profile", target: H.don, reason: "nonsense"})).status === 400, "a report needs a reason");
+    ok((await anon.post("/api/report", {kind: "profile", target: H.pho, reason: "spam"})).status === 404, "a private page can't be reported");
+    ok((await anon.post("/api/report", {kind: "profile", target: H.don, reason: "spam"})).status === 200, "anyone can report a public page");
+    ok((await don.post("/api/report", {kind: "profile", target: H.don, reason: "spam"})).status === 400, "but not their own");
+    await pho.post("/api/report", {kind: "profile", target: H.don, reason: "hate"});
+    ok((await anon.get("/api/u/" + H.don)).status === 200, "one or two reports don't take it down");
+    ok((await don.get("/api/mod/reports")).status === 404 && (await don.post("/api/mod/reports", {kind: "profile", target: "x", action: "keep"})).status === 404, "ordinary people can't see reports");
+    if (sql(`UPDATE users SET mod = 1 WHERE handle = '${H.pho}'`)) {
+      const me = (await pho.get("/api/me")).data.user, mod = await pho.get("/api/mod/reports"), rep = mod.data.reports.find(x => x.handle === H.don);
+      ok(me.mod === true && rep && rep.n === 2 && rep.reasons.includes("hate"), "a moderator can", mod.data);
+      await pho.post("/api/mod/reports", {kind: "profile", target: rep.target, action: "remove"});
+      ok((await anon.get("/api/u/" + H.don)).status === 404 && (await don.get("/api/me")).data.user.hidden === true && !(await anon.get("/api/standings")).data.people.some(p => p.handle === H.don), "taking a page down hides it everywhere, and tells its owner");
+      ok(!(await pho.get("/api/mod/reports")).data.reports.length, "and settles the report");
+      for (const n of [1, 2, 3]) sql(`INSERT INTO reports (kind, target, reporter, signed_in, reason, at) VALUES ('profile', '${rep.target}', 'r${n}', 1, 'spam', 1)`);
+      await pho.post("/api/mod/reports", {kind: "profile", target: rep.target, action: "keep"});
+      ok((await anon.get("/api/u/" + H.don)).status === 200, "or a moderator can put it back");
+      for (const n of [4, 5]) sql(`INSERT INTO reports (kind, target, reporter, signed_in, reason, at) VALUES ('profile', '${rep.target}', 'r${n}', 1, 'spam', 1)`);
+      await pho.post("/api/report", {kind: "profile", target: H.don, reason: "spam"});
+      ok((await anon.get("/api/u/" + H.don)).status === 404, "three different people hides it until someone looks");
+      await pho.post("/api/mod/reports", {kind: "profile", target: rep.target, action: "keep"});
+      sql(`UPDATE users SET mod = 0 WHERE handle = '${H.pho}'`);
+    } else console.log("  (set WR, D1STATE and REPO to test moderating)");
+    await don.patch("/api/me", {public: false});
+    await don.del("/api/lists/" + l.id);
+  }
+
   section("Rate limits");
   let limited = false;
   for (let i = 0; i < 12 && !limited; i++) limited = (await new Device("brute").post("/api/auth/recover", {handle: H.pho, code: "AAAABBBBCCCCDDDD"})).status === 429;

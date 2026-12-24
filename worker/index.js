@@ -8,7 +8,9 @@ import {ensureSchema, cleanup} from "./db.js";
 import * as auth from "./auth.js";
 import {getState, postState} from "./sync.js";
 import * as lists from "./lists.js";
-import {patchMe, deleteMe, exportMe, publicProfile, hints} from "./account.js";
+import {patchMe, deleteMe, exportMe, publicProfile, standings, hints} from "./account.js";
+import {allMine, putMine, deleteMine, openList, listPage} from "./mylists.js";
+import * as safety from "./safety.js";
 import {appPage, filmPage, notFound, appLinks} from "./pages.js";
 import {build} from "./build.js";
 import {findStatus, browse, findSearch, findFilm, findAdded, addedFeed, tmdbImage} from "./find.js";
@@ -52,7 +54,19 @@ const ROUTES = [
   ["PUT", "/api/lists/:id/items/:film", (env, req, ctx, p) => lists.putItem(env, req, ctx, p.id, p.film)],
   ["PATCH", "/api/lists/:id/items/:film", (env, req, ctx, p) => lists.patchItem(env, req, ctx, p.id, p.film)],
   ["DELETE", "/api/lists/:id/items/:film", (env, req, ctx, p) => lists.deleteItem(env, req, ctx, p.id, p.film)],
-  ["GET", "/api/u/:handle", (env, req, ctx, p) => publicProfile(env, req, p.handle)],
+  ["PUT", "/api/lists/:id/items/:film/vote", (env, req, ctx, p) => lists.vote(env, req, ctx, p.id, p.film)],
+  ["GET", "/api/mylists", (env, req, ctx) => allMine(env, req, ctx)],
+  ["PUT", "/api/mylists/:id", (env, req, ctx, p) => putMine(env, req, ctx, p.id)],
+  ["DELETE", "/api/mylists/:id", (env, req, ctx, p) => deleteMine(env, req, ctx, p.id)],
+  ["GET", "/api/l/:id", (env, req, ctx, p) => openList(env, req, ctx, p.id)],
+  ["POST", "/api/report", (env, req, ctx) => safety.report(env, req, ctx)],
+  ["GET", "/api/blocks", (env, req, ctx) => safety.blocked(env, req, ctx)],
+  ["PUT", "/api/blocks/:handle", (env, req, ctx, p) => safety.block(env, req, ctx, p.handle)],
+  ["DELETE", "/api/blocks/:handle", (env, req, ctx, p) => safety.unblock(env, req, ctx, p.handle)],
+  ["GET", "/api/mod/reports", (env, req, ctx) => safety.openReports(env, req, ctx)],
+  ["POST", "/api/mod/reports", (env, req, ctx) => safety.settle(env, req, ctx)],
+  ["GET", "/api/standings", (env, req) => standings(env, req)],
+  ["GET", "/api/u/:handle", (env, req, ctx, p) => publicProfile(env, req, p.handle, ctx)],
   ["GET", "/api/hints", (env, req) => hints(env, req)],
   ["GET", "/api/find/status", env => findStatus(env)],
   ["GET", "/api/browse", (env, req, ctx, p, url) => browse(env, req, url)],
@@ -96,6 +110,7 @@ const ROBOTS_TXT = `User-agent: *
 Allow: /api/img/
 Disallow: /api/
 Disallow: /u/
+Disallow: /l/
 
 Sitemap: https://dreadlist.co.uk/sitemap.xml
 `;
@@ -119,6 +134,9 @@ export default {
     const links = url.pathname.startsWith("/.well-known/") ? appLinks(env, url.pathname) : null;
     if (links) return withHeaders(links, "api");
     if (url.pathname.startsWith("/film/")) return filmPage(env, request, url);
+    if (url.pathname.startsWith("/l/")) {
+      try { await ensureSchema(env); return await listPage(env, request, url) || await notFound(env, url); } catch (e) { return withHeaders(errorResponse(e), "page"); }
+    }
     if (url.pathname.startsWith("/api/")) {
       let res;
       try { res = url.pathname.startsWith("/api/build/") ? await build(env, request, ctx, url) : await api(request, env, ctx, url); } catch (e) { res = errorResponse(e); }
