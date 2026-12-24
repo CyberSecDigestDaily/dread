@@ -22,6 +22,13 @@ const FILMS = {
     overview: "A young bear travels to London.", poster_path: "/pppppppBear.jpg", genres: [{id: 10751, name: "Family"}],
     production_countries: [{iso_3166_1: "GB"}], external_ids: {imdb_id: "tt1109624"}, credits: {crew: [{job: "Director", name: "Paul King"}]},
     release_dates: {results: [{iso_3166_1: "GB", release_dates: [{certification: "PG"}]}]}, keywords: {keywords: []}, "watch/providers": {results: {}}},
+  // In the pool already, for the public film pages, which look films up by IMDb id.
+  42679: {id: 42679, title: "Lake Mungo", original_title: "Lake Mungo", release_date: "2009-03-18", original_language: "en", runtime: 87,
+    overview: "A family <unravels> after a drowning.", poster_path: "/lllllllMungo.jpg", genres: [{id: 27, name: "Horror"}],
+    production_countries: [{iso_3166_1: "AU"}], external_ids: {imdb_id: "tt0816556"}, credits: {crew: [{job: "Director", name: "Joel Anderson"}]},
+    release_dates: {results: []}, keywords: {keywords: []},
+    "watch/providers": {results: {GB: {flatrate: [{provider_name: "Shudder"}, {provider_name: "Now TV Cinema"}, {provider_name: "Now TV"}], ads: [{provider_name: "Tubi TV"}],
+      rent: [{provider_name: "Apple TV Store"}, {provider_name: "Amazon Video"}], buy: [{provider_name: "Amazon Video"}]}}}},
   // Fresh out of cinemas (four months ago): on HBO Max, its Amazon channel and NOW Cinema, and filed under NOW too.
   910: {id: 910, title: "The Vanishing Class", original_title: "The Vanishing Class", original_language: "en", runtime: 128,
     release_date: new Date(Date.now() - 120 * 864e5).toISOString().slice(0, 10),
@@ -64,6 +71,8 @@ createServer((req, res) => {
         overview: f.overview, poster_path: f.poster_path, genre_ids: f.genres.map(g => g.id)}));
     return send(200, {page: 1, results});
   }
+  const im = /^\/3\/movie\/(tt\d+)$/.exec(url.pathname);
+  if (im) { const f = Object.values(FILMS).find(x => x.external_ids.imdb_id === im[1]); return f ? send(200, f) : send(404, {status_message: "not found"}); }
   const m = /^\/3\/movie\/(\d+)$/.exec(url.pathname);
   if (m) return FILMS[m[1]] ? send(200, FILMS[m[1]]) : send(404, {status_message: "not found"});
   send(404, {});

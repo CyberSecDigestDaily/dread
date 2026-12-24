@@ -4,7 +4,7 @@ an invite pasted in), adding a film from TMDB, share cards, public profiles, plu
 
 Run against `wrangler dev` started with the TMDB stand-in (see tests/tmdb-mock.mjs):
     python tests/e2e.py [base_url] [shots_dir]"""
-import asyncio, json, os, re, sys, time
+import asyncio, io, json, os, re, sys, time, zipfile
 from playwright.async_api import async_playwright
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://localhost:8787"
@@ -57,6 +57,25 @@ async def skip_guide(page, timeout=4000):
         return False
 
 
+def letterboxd_zip():
+    """A small Letterboxd export: ratings, watched and watchlist, plus a folder the import should ignore."""
+    head = "Date,Name,Year,Letterboxd URI"
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("ratings.csv", head + ",Rating\r\n2024-01-02,The Thing,1982,https://boxd.it/a,5\r\n2024-01-03,[REC],2007,https://boxd.it/b,4.5\r\n"
+                   "2024-01-04,The Witch,2015,https://boxd.it/c,3.5\r\n2024-01-05,\"Sinners\",2025,https://boxd.it/d,4\r\n"
+                   "2024-01-06,\"Paddington, the \"\"Bear\"\"\",2014,https://boxd.it/e,5\r\n2024-01-07,Coherence,2013,https://boxd.it/f,5\r\n")
+        z.writestr("watched.csv", head + "\r\n2024-01-02,The Thing,1982,https://boxd.it/a\r\n2024-01-08,Alien,1979,https://boxd.it/g\r\n")
+        z.writestr("watchlist.csv", head + "\r\n2024-01-09,Dog Soldiers,2002,https://boxd.it/h\r\n")
+        z.writestr("deleted/ratings.csv", head + ",Rating\r\n2024-01-02,Tumbbad,2018,https://boxd.it/z,1\r\n")
+    return buf.getvalue()
+
+
+IMDB_CSV = ("Const,Your Rating,Date Rated,Title,Original Title,URL,Title Type,IMDb Rating,Runtime (mins),Year,Genres,Num Votes,Release Date,Directors\n"
+            "tt0816556,8,2024-02-01,Lake Mungo,Lake Mungo,https://www.imdb.com/title/tt0816556,Movie,6.2,87,2008,\"Drama, Horror\",40000,2008-06-18,Joel Anderson\n"
+            "tt1109624,9,2024-02-02,Paddington,Paddington,https://www.imdb.com/title/tt1109624,Movie,7.3,95,2014,Family,100000,2014-11-28,Paul King\n")
+
+
 async def main():
     async with async_playwright() as pw:
         browser = await pw.chromium.launch()
@@ -93,6 +112,119 @@ async def main():
 
         don = await person(browser, "don")
         pg = don["page"]
+
+        print("\nFirst visit, before there's a taste to match")
+        cl = await person(browser, "cold", mobile=True)
+        cp = cl["page"]
+        await cp.goto(BASE + "/about")
+        await cp.evaluate("localStorage.setItem('dread.welcomed.v1', '1'); localStorage.setItem('dread.onboarded.v1', '1')")
+        await cp.goto(BASE + "/#for")
+        await cp.wait_for_selector("#listFor .film")
+        ranks = await cp.eval_on_selector_all("#listFor .film .m.rank b", "els => els.slice(0, 3).map(e => e.textContent)")
+        check(ranks == ["01", "02", "03"], "the list is numbered like a chart", ranks)
+        check(await cp.locator("#tonight .big").count() == 0 and await cp.locator("#strips .mm").count() == 0, "no match percentages yet")
+        first = await cp.evaluate("forYouList().list.slice(0, 20).map(f => [f.t, f.cur || f.seed || (f.iv || 0) > 100000 ? 1 : 0])")
+        check(all(ok for _, ok in first), "it opens with hand-picked and well-known films", first)
+        check("0/5" in await cp.locator("#warm").inner_text(), "a card says how to make it yours")
+        await shot(cl, "00d-first-visit", full=True)
+        for n in range(5):
+            fid = await cp.evaluate("forYouList().list[0].id")
+            if n == 4:
+                check("4/5" in await cp.locator("#warm").inner_text(), "it counts up as you score")
+            await cp.evaluate("([id, s]) => act(id, 'rate', s)", [fid, 9 if n % 2 else 4])
+        await wait_toast(cp, "ranked for you")
+        check(await cp.locator("#warm").is_hidden(), "after five the card goes")
+        check(await cp.locator("#listFor .film .m small").first.inner_text() == "%" and "Ranked for you" in await cp.locator("#forHead").inner_text(), "and matches appear")
+
+        print("\nImport from Letterboxd and IMDb")
+        im = await person(browser, "import")
+        ip = im["page"]
+        await ip.goto(BASE + "/about")
+        await ip.evaluate("localStorage.setItem('dread.welcomed.v1', '1'); localStorage.setItem('dread.onboarded.v1', '1')")
+        await ip.goto(BASE + "/#for")
+        await ip.wait_for_selector("#warm [data-act=import]")
+        await ip.evaluate("act('coherence-2013', 'rate', 3)")
+        await ip.click("#warm [data-act=import]")
+        await ip.wait_for_selector("#xDlg[open] #impFile", state="attached")
+        await ip.set_input_files("#impFile", files=[{"name": "letterboxd-export.zip", "mimeType": "application/zip", "buffer": letterboxd_zip()}])
+        await ip.wait_for_selector('#xDlg [data-imp="go"]')
+        txt = await ip.locator("#xBox").inner_text()
+        check("4 horror films you’ve scored" in txt and "1 more you’ve seen" in txt and "1 film for your watchlist" in txt and "1 film already in your list" in txt, "a Letterboxd ZIP is read and matched", txt)
+        await shot(im, "00e-import")
+        await ip.click('#xDlg [data-imp="go"]')
+        await wait_toast(ip, "Imported 6 films")
+        got = await ip.evaluate("""() => { const s = JSON.parse(localStorage.getItem('dread.state.v1')).films, by = t => { const f = FILMS.find(x => x.t === t); return f && s[f.id]; };
+            return {thing: by('The Thing'), rec: by('[REC]'), witch: by('The Witch'), alien: by('Alien'), dog: by('Dog Soldiers'), coh: by('Coherence')}; }""")
+        check(got["thing"]["s"] == 10 and got["rec"]["s"] == 9 and got["witch"]["s"] == 7, "half stars become scores out of ten", got)
+        check(got["alien"].get("seen") == 1 and not got["alien"].get("s") and got["dog"].get("w") == 1, "watched and watchlist come across", got)
+        check(got["coh"]["s"] == 3, "a score you'd already given is left alone", got["coh"])
+        await ip.evaluate("openImport()")
+        await ip.set_input_files("#impFile", files=[{"name": "ratings.csv", "mimeType": "text/csv", "buffer": IMDB_CSV.encode()}])
+        await ip.wait_for_selector('#xDlg [data-imp="go"]')
+        check("1 horror film you’ve scored" in await ip.locator("#xBox").inner_text(), "an IMDb CSV is matched by id", await ip.locator("#xBox").inner_text())
+        await ip.click('#xDlg [data-imp="again"]')
+        await ip.set_input_files("#impFile", files=[{"name": "shopping.csv", "mimeType": "text/csv", "buffer": b"Item,Price\nMilk,1.20\n"}])
+        await ip.wait_for_selector("#xBox .err")
+        check("doesn’t look like" in await ip.locator("#xBox .err").inner_text(), "anything else is turned away")
+        await ip.click("#xDlg [data-close]")
+
+        print("\nPlan")
+        await ip.goto(BASE + "/#plan")
+        await ip.wait_for_selector('[data-pl="fill"]')
+        await ip.click('[data-pl="n"][data-n="7"]')
+        await ip.click('[data-pl="fill"]')
+        await ip.wait_for_selector("#plan .film")
+        nights = await ip.evaluate("planNights().map(([d, id]) => ({d, id, tag: mainTag(BY.get(id)), ok: avail(BY.get(id)).tonight, leave: avail(BY.get(id)).leave, seen: isDone(eff(id))}))")
+        check(len(nights) == 7 and len({n["id"] for n in nights}) == 7 and len({n["d"] for n in nights}) == 7, "a week is seven films on seven nights", nights)
+        check(all(n["ok"] and not n["seen"] for n in nights), "all unseen and on your services", nights)
+        check(all(not n["leave"] or n["leave"] >= n["d"] for n in nights), "none after it has left", nights)
+        check(all(a["tag"] != b["tag"] for a, b in zip(nights, nights[1:])), "no two alike in a row", [n["tag"] for n in nights])
+        await shot(im, "00f-plan", full=True)
+        await ip.locator('#plan [data-pl="swap"]').first.click()
+        after = await ip.evaluate("planNights().map(n => n[1])")
+        check(after[0] != nights[0]["id"] and after[1:] == [n["id"] for n in nights[1:]], "swapping changes one night", after)
+        ics = await ip.evaluate("planICS(planNights())")
+        check(ics.count("BEGIN:VEVENT") == 7 and all(len(l.encode()) <= 75 for l in ics.split("\r\n")) and "/film/" in ics.replace("\r\n ", ""), "the calendar file has every night, folded to spec")
+        await ip.reload()
+        await ip.wait_for_selector("#plan .film")
+        check(await ip.locator("#plan .film").count() == 7, "the plan is still there after a reload")
+        await ip.evaluate("id => openFilm(id)", after[2])
+        await ip.wait_for_selector('#fdBody [data-pl="toggle"][aria-pressed="true"]')
+        await ip.click('#fdBody [data-pl="toggle"]')
+        await wait_toast(ip, "off your plan")
+        check(await ip.evaluate("planNights().length") == 6, "a film can come off the plan from its details")
+        await ip.click("#closeFilm")
+
+        print("\nPublic pages and links")
+        pub = await person(browser, "public")
+        up = pub["page"]
+        r = await up.goto(BASE + "/lists/folk-horror")
+        if r.status == 200:
+            check(await up.locator(".lp > li").count() >= 10, "a list page")
+            await up.locator(".lp h2 a").first.click()
+            await up.wait_for_selector(".fp h1")
+            check("/film/" in up.url, "links to a film page", up.url)
+            await shot(pub, "00g-film-page", full=True)
+            await up.click('.fp a.btn[href^="/#film="]')
+            await up.wait_for_selector("#filmDlg[open] .fs-head h2")
+            check(True, "which opens the film in the app")
+            check(await up.evaluate("filmURL(BY.get('lake-mungo-2008'))") == BASE + "/film/lake-mungo-2008", "shared films link to their page")
+        else:
+            print("  - skipped: run python pages.py first")
+        await up.goto(BASE + "/#tag=folk")
+        await up.wait_for_selector('#count [data-act="untag"]')
+        check("Folk horror" in await up.locator("#count").inner_text() and up.url.endswith("/#for"), "a tag link opens the list filtered", up.url)
+
+        print("\nOffline")
+        await up.evaluate("navigator.serviceWorker.ready.then(() => 1)")
+        await up.wait_for_function("() => navigator.serviceWorker.controller")
+        await up.wait_for_function("() => caches.open('dread-v1').then(c => c.match('/data.json')).then(r => !!r)", timeout=15000)
+        await pub["ctx"].set_offline(True)
+        await up.goto(BASE + "/#want")
+        await up.reload()
+        await up.wait_for_selector("#view-want:not([hidden]) #listWant")
+        check(await up.evaluate("FILMS.length") > 1000, "the app opens with no connection")
+        await pub["ctx"].set_offline(False)
 
         print("\nGuest")
         await pg.goto(BASE + "/#for")
@@ -483,7 +615,7 @@ async def main():
             check(cost == 1, "for Basic customers, Standard costs a £1 upgrade", cost)
 
         print("\nConsole")
-        for p in (new, don, tv, pho, app, m, hb):
+        for p in (new, cl, im, pub, don, tv, pho, app, m, hb):
             errs = [e for e in p["errors"] if "favicon" not in e and "Failed to load resource" not in e]
             check(not errs, f"no console errors for {p['name']}", errs)
         await browser.close()

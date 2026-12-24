@@ -122,7 +122,7 @@ const SERVICES = [
   [/^rakuten/, "rakuten"], [/^amazon mx/, "mx"], [/^(my5|5|channel 5)$/, "my5"], [/^justwatch/, null]
 ];
 const FREE_KEYS = new Set(["tubi", "c4", "bbc", "itvx", "pluto", "plex", "ytf", "rakuten", "mx", "my5"]);
-function serviceKey(name, kind) {
+export function serviceKey(name, kind) {
   const low = String(name || "").toLowerCase().trim();
   for (const [re, key] of SERVICES) if (re.test(low)) return key === null ? null : (kind !== "flatrate" && !FREE_KEYS.has(key) && key !== "pv" ? "free:" + name.trim() : key);
   const base = String(name || "").replace(/\s+(amazon|apple tv) channel$/i, "").trim();
@@ -205,6 +205,16 @@ function filmRecord(m) {
 const tmId = raw => { const n = Number(raw); if (!Number.isInteger(n) || n < 1 || n > 1e9) throw new HttpError(404, "not_found", "No such film."); return n; };
 async function details(env, id) {
   return filmRecord(await tmdb(env, `/movie/${id}`, {language: "en-GB", append_to_response: "credits,release_dates,watch/providers,keywords,external_ids"}));
+}
+/* A film by its IMDb id, with its synopsis and UK services, for the public film pages. */
+export async function movieByImdb(env, imdb) {
+  const params = {language: "en-GB", append_to_response: "watch/providers"};
+  try { return await tmdb(env, `/movie/${imdb}`, params); } catch (e) {
+    if (e.code !== "not_found") throw e;
+    const hit = ((await tmdb(env, `/find/${imdb}`, {external_source: "imdb_id"})).movie_results || [])[0];
+    if (!hit) throw e;
+    return tmdb(env, `/movie/${hit.id}`, params);
+  }
 }
 export async function findFilm(env, request, rawId) {
   await limitIP(env, request, "film", 240, 600);

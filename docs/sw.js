@@ -1,0 +1,52 @@
+/* Dread List service worker: keeps the app working without a connection. The network always comes first, so nobody
+   gets a stale version; the last good copy is only used when the network fails. Posters keep a small cache of their
+   own. Accounts, sync and anything else under /api/ are never stored (except film posters). */
+const CACHE = "dread-v1", POSTERS = "dread-posters-v1", MAX_POSTERS = 500;
+const SHELL = ["/", "/style.css", "/app.js", "/account.js", "/together.js", "/find.js", "/browse.js", "/extras.js", "/import.js", "/plan.js",
+  "/favicon.svg", "/manifest.webmanifest", "/data.json", "/fonts/vt323-latin-400-normal.woff2", "/fonts/ibm-plex-sans-latin-400-normal.woff2",
+  "/fonts/ibm-plex-sans-latin-500-normal.woff2", "/fonts/ibm-plex-sans-latin-600-normal.woff2"];
+
+self.addEventListener("install", e => {
+  // Best effort, file by file: one missing font mustn't stop the rest being saved.
+  e.waitUntil(caches.open(CACHE).then(c => Promise.all(SHELL.map(u => c.add(new Request(u, {cache: "no-cache"})).catch(() => {})))).then(() => self.skipWaiting()));
+});
+self.addEventListener("activate", e => {
+  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE && k !== POSTERS).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+});
+
+async function networkFirst(request, key) {
+  const cache = await caches.open(CACHE);
+  try {
+    const res = await fetch(request);
+    if (res.ok && res.type === "basic" && !res.redirected) cache.put(key, res.clone()).catch(() => {});
+    return res;
+  } catch (e) {
+    const hit = await cache.match(key);
+    if (hit) return hit;
+    throw e;
+  }
+}
+async function posterFirst(request) {
+  const cache = await caches.open(POSTERS), hit = await cache.match(request.url);
+  if (hit) return hit;
+  const res = await fetch(request);
+  if (res.ok && res.type === "basic") {
+    await cache.put(request.url, res.clone()).catch(() => {});
+    const keys = await cache.keys();
+    if (keys.length > MAX_POSTERS) await Promise.all(keys.slice(0, keys.length - MAX_POSTERS).map(k => cache.delete(k)));
+  }
+  return res;
+}
+
+self.addEventListener("fetch", e => {
+  const r = e.request, url = new URL(r.url);
+  if (r.method !== "GET" || url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith("/p/") || url.pathname.startsWith("/api/img/")) { e.respondWith(posterFirst(r)); return; }
+  if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/.well-known/")) return;
+  // The app itself, including profile pages, which are the app at another address.
+  if (r.mode === "navigate") {
+    if (url.pathname === "/" || url.pathname.startsWith("/u/")) e.respondWith(networkFirst(r, "/"));
+    return;
+  }
+  if (SHELL.includes(url.pathname)) e.respondWith(networkFirst(r, url.pathname));
+});

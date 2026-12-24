@@ -345,7 +345,7 @@ dialog.sheet[open]{display:flex; animation:sheet-up .22s ease-out}
   .fs-pst{width:92px; height:138px}
   .fs-ttl h2{font-size:19px}
   .fs-acts .acts{margin-left:0; width:100%; order:2}
-  .fs-acts .share{order:1}
+  .fs-acts .fs-more{order:1}
   .fs-acts .acts .act{flex:1 1 0}
   .fs-acts .rate10{flex:1 1 100%; align-items:stretch}
   .fs-acts .rate10 .cells{width:100%}
@@ -699,8 +699,7 @@ dialog input[type="password"], dialog input[type="text"]{width:100%; padding:9px
 .ob-foot .btn:not(.ghost){margin-left:auto}
 
 /* Share cards */
-.share{margin-left:auto}
-.fs-acts .share{order:3}
+.fs-more{display:inline-flex; gap:6px; margin-left:auto; order:3}
 .card-img{display:block; width:100%; max-width:420px; height:auto; margin:0 auto 14px; border-radius:4px; border:1px solid var(--rule)}
 .card-btns{justify-content:center}
 .card-hint{text-align:center; margin-top:10px !important}
@@ -718,3 +717,100 @@ dialog input[type="password"], dialog input[type="text"]{width:100%; padding:9px
 .grid b{display:block; font-weight:500; font-size:13px; line-height:1.3; margin-top:6px; overflow-wrap:anywhere}
 .grid small{display:block; color:var(--muted); font-size:12px}
 .grid .mk{position:absolute; left:4px; top:4px; padding:1px 6px; font-size:11px; border-radius:2px; background:rgba(13,12,8,.85); color:#E9D66B}
+
+/* First visits: chart numbers instead of a match, and the card that gets the model going. */
+.film .m.rank b{color:var(--muted)}
+.warm{display:grid; gap:12px 24px; align-items:center; margin:12px 0 0; padding:14px 16px; border:1px dashed var(--faint); border-radius:4px}
+.warm h2{font-size:16px}
+.warm p{margin:4px 0 0; max-width:62ch; color:var(--muted); font-size:14px}
+.warm .btns{margin:0}
+.wm-n{display:flex; align-items:center; gap:5px; margin-top:10px !important}
+.wm-n i{width:22px; height:6px; border-radius:1px; background:var(--rule)}
+.wm-n i.on{background:var(--hi)}
+.wm-n span{margin-left:6px; font:400 20px/1 var(--f-osd); color:var(--ink)}
+@media (min-width:880px){ .warm{grid-template-columns:minmax(0,1fr) auto} }
+.strips.nomm .strip li button{grid-template-columns:28px minmax(0,1fr) auto; grid-template-areas:"img st when"}
+@media (max-width:699px){ .strips.nomm .strip li button{grid-template-columns:1fr; grid-template-areas:"img" "st" "when"} }
+.members .act + .act{margin-left:0}
+.imp-n{margin:8px 0 12px; padding-left:18px; display:grid; gap:4px}
+
+/* Plan: the date takes the match's place down the left edge. */
+.pl-line{margin:12px 0 0; font-size:13px; color:var(--muted)}
+.pl-form{max-width:620px; padding:4px 16px 12px; margin:14px 0}
+.pl-row{display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 16px; padding:12px 0; border-bottom:1px solid var(--rule)}
+.pl-row > span{font-size:14px}
+.pl-row input[type="date"]{padding:7px 10px; border:1px solid var(--rule); border-radius:3px; background:var(--panel); font-size:16px; min-height:38px; color:var(--ink)}
+.film .m.day b{color:var(--ink)}
+.film .m.day.now b{color:var(--hi)}
+.film .m.day small{display:block; margin:3px 0 0; font:400 11px/1.2 var(--f-body); color:var(--muted)}
+#view-plan .btns{margin-top:12px}
+@media (max-width:699px){
+  .pl-row .seg{width:100%}
+  .pl-row .seg button{flex:1 1 0; padding:9px 4px}
+}
+
+/* Public pages: one per film, and the lists. */
+.pub .top-in{flex-wrap:nowrap; justify-content:space-between}
+.pnav{display:flex; align-items:center; gap:16px}
+.pnav a{text-decoration:none; font-weight:500; font-size:14px}
+.pub main{max-width:860px; padding-top:18px}
+.pub h2{font-size:17px; margin:34px 0 8px}
+.pub main p{max-width:68ch}
+.crumb{margin:0 0 14px; font-size:13px; color:var(--muted)}
+.crumb a{color:inherit}
+.fp{display:grid; grid-template-columns:200px minmax(0,1fr); gap:8px 26px; align-items:start}
+.fp-img{width:200px; height:auto; aspect-ratio:166/236; object-fit:cover; border-radius:3px; background:var(--sunk)}
+.fp-img.blank, .lp-img.blank, .hub-img.blank{display:grid; place-items:center; font-family:var(--f-osd); color:var(--faint)}
+.fp h1, .lp-h{margin:0; font:400 clamp(38px, 7vw, 58px)/.95 var(--f-osd); color:var(--hi); letter-spacing:.01em}
+.fp h1 .yr{font:400 24px/1 var(--f-osd); color:var(--muted)}
+.fp-f{margin:10px 0 0; color:var(--muted); font-size:14px}
+.fp-w{margin:14px 0 0; font-size:18px; line-height:1.5}
+.pub .btns{margin:18px 0 0}
+.fp .hint{margin:8px 0 0}
+.fp-dl{display:grid; grid-template-columns:auto minmax(0,1fr); gap:8px 18px; margin:0}
+.fp-dl dt{color:var(--muted)} .fp-dl dd{margin:0}
+.fp-dl b{font-weight:600}
+.fp-tags, .lp-more{list-style:none; margin:0; padding:0; display:flex; flex-wrap:wrap; gap:6px}
+.fp-tags li, .lp-more a{border:1px solid var(--rule); border-radius:3px; padding:3px 9px; font-size:13px}
+.fp-tags a{color:inherit}
+.lp-more a{display:block; padding:7px 11px; text-decoration:none}
+.lp-more a:hover, .fp-tags li:has(a):hover{border-color:var(--ink)}
+.lede{margin:14px 0 0; font-size:18px; line-height:1.5}
+.lp{list-style:none; margin:14px 0 0; padding:0}
+.lp > li{display:grid; grid-template-columns:44px 74px minmax(0,1fr); gap:0 16px; padding:16px 0; border-bottom:1px solid var(--rule)}
+.lp > li:not(:has(.lp-n)){grid-template-columns:74px minmax(0,1fr)}
+.lp-n{font:400 34px/1 var(--f-osd); color:var(--muted); text-align:right}
+.lp-img{display:block; width:74px; height:105px; object-fit:cover; border-radius:2px; background:var(--sunk)}
+.lp h2, .lp h3{margin:0; font-size:18px; line-height:1.3}
+.lp h2 a, .lp h3 a{text-decoration:none; border-bottom:1px solid var(--rule)}
+.lp h2 a:hover, .lp h3 a:hover{border-bottom-color:var(--ink)}
+.lp p{margin:6px 0 0}
+.lp .lp-f{margin-top:2px; font-size:13px; color:var(--muted)}
+.lp-how p{color:var(--muted); font-size:14px}
+.hub{list-style:none; margin:12px 0 0; padding:0; display:grid; gap:14px 18px}
+@media (min-width:640px){ .hub{grid-template-columns:1fr 1fr} }
+.hub a{display:grid; gap:4px; text-decoration:none; padding:12px; border:1px solid var(--rule); border-radius:4px; background:var(--panel); height:100%}
+.hub a:hover{border-color:var(--faint)}
+.hub-p{display:flex; gap:6px; margin-bottom:4px}
+.hub-img{width:60px; height:85px; object-fit:cover; border-radius:2px; background:var(--sunk)}
+.hub small{color:var(--muted); font-size:13px}
+.watch-dl{display:grid; grid-template-columns:auto minmax(0,1fr); gap:6px 18px; margin:0 0 10px}
+.watch-dl dt{color:var(--muted)} .watch-dl dd{margin:0}
+@media (max-width:560px){
+  .fp{grid-template-columns:104px minmax(0,1fr); grid-template-rows:auto 1fr; gap:6px 16px}
+  .fp-img{width:104px; grid-row:1 / span 2}
+  .fp-t{display:contents}
+  .fp h1, .fp-f{grid-column:2; margin:0}
+  .fp h1{font-size:34px}
+  .fp-w, .fp .btns, .fp .hint{grid-column:1 / -1}
+  .fp-dl, .watch-dl{grid-template-columns:1fr; gap:2px}
+  .fp-dl dd, .watch-dl dd{margin-bottom:10px}
+  .lp > li{grid-template-columns:30px 60px minmax(0,1fr); gap:0 12px}
+  .lp > li:not(:has(.lp-n)){grid-template-columns:60px minmax(0,1fr)}
+  .lp-n{font-size:26px}
+  .lp-img{width:60px; height:85px}
+}
+
+/* The lists, from the bottom of the app. */
+.foot-lists{display:flex; flex-wrap:wrap; gap:4px 14px; margin:0 0 12px !important}
+.foot-lists a{color:var(--muted)}

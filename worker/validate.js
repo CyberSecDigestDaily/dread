@@ -84,13 +84,16 @@ export function cleanEntry(e, serverNowMs) {
    above, which adds the newest films. */
 const SVC_KEYS = ["nf", "pv", "dp", "hbo", "hbos", "nowe", "cr", "nowc", "sh", "pp", "mubi", "atv", "bfi"];
 const FLAG_KEYS = ["spiders", "snakes", "animal-harm", "child-harm", "sexual-violence", "self-injury"];
+/* Planned nights: up to 31 of [date, film id]. */
+const cleanPlan = p => Array.isArray(p) ? p.filter(n => Array.isArray(n) && typeof n[0] === "string" && /^\d{4}-\d{2}-\d{2}$/.test(n[0]) &&
+  typeof n[1] === "string" && FILM_ID.test(n[1])).slice(0, 31).map(n => [n[0], n[1]]) : [];
 export function cleanCfg(c) {
   if (!c || typeof c !== "object" || Array.isArray(c)) return null;
   const svc = {}, hide = {};
   for (const k of SVC_KEYS) if (c.svc && (c.svc[k] === 1 || c.svc[k] === true)) svc[k] = 1;
   for (const k of FLAG_KEYS) if (c.hide && (c.hide[k] === 1 || c.hide[k] === true)) hide[k] = 1;
   return {svc, free: c.free === 0 ? 0 : 1, hide, theme: ["auto", "dark", "light"].includes(c.theme) ? c.theme : "auto",
-    share: c.share === 1 ? 1 : 0, en: c.en === 1 ? 1 : 0, any: c.any === 1 ? 1 : 0, t: isoOk(c.t) ? c.t : new Date().toISOString()};
+    share: c.share === 1 ? 1 : 0, en: c.en === 1 ? 1 : 0, any: c.any === 1 ? 1 : 0, plan: cleanPlan(c.plan), t: isoOk(c.t) ? c.t : new Date().toISOString()};
 }
 
 export const listName = n => {

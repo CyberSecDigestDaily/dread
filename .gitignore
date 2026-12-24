@@ -3,3 +3,8 @@ docs/fonts/
 __pycache__/
 .wrangler/
 node_modules/
+docs/film/
+docs/lists/
+docs/lists.html
+docs/og/
+docs/sitemap.xml

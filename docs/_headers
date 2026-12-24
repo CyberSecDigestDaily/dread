@@ -12,6 +12,23 @@
   X-Permitted-Cross-Domain-Policies: none
   Permissions-Policy: accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=(), browsing-topics=()
 
+# The service worker: always checked for a newer one.
+/sw.js
+  Cache-Control: no-cache
+
+# Film data is for the app, not search results.
+/data.json
+  X-Robots-Tag: noindex
+
+# Pictures shown when a link is shared: other sites and apps have to be able to load them.
+/og.png
+  ! Cross-Origin-Resource-Policy
+  Cross-Origin-Resource-Policy: cross-origin
+/og/*
+  ! Cross-Origin-Resource-Policy
+  Cross-Origin-Resource-Policy: cross-origin
+  Cache-Control: public, max-age=604800
+
 # Posters keep their file name for the life of a film; fonts never change.
 /p/*
   Cache-Control: public, max-age=604800
