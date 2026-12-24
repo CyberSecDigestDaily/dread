@@ -47,7 +47,8 @@ Anyone can use it straight away: their list is kept in their browser. With an ac
 ```sh
 node tests/tmdb-mock.mjs 8790 &         # a stand-in for TMDB, so film search works offline
 npx wrangler dev --var ORIGIN:http://localhost:8787 --var RP_ID:localhost \
-  --var TMDB_KEY:eyJtest --var TMDB_API:http://localhost:8790/3 --var TMDB_IMG:http://localhost:8790/t/p/   # local D1, passkeys work on localhost
+  --var TMDB_KEY:eyJtest --var TMDB_API:http://localhost:8790/3 --var TMDB_IMG:http://localhost:8790/t/p/ \
+  --var GH_JWKS:http://localhost:8790/jwks   # local D1, passkeys work on localhost
 node tests/api.test.mjs                 # 110+ API checks with software passkeys making real signatures
 python pages.py                         # film pages, lists and sitemap (needs docs/p and docs/fonts for share pictures: copy them from the deploy branch)
 python tests/e2e.py http://localhost:8787 /tmp/shots   # Chromium with a virtual passkey: welcome → guide → first visit → import → plan → public pages → offline → guest → sheet → search → sign-up → sync → shared list → TMDB add → share card → profile

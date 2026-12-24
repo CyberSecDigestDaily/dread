@@ -2,6 +2,7 @@
 // Each "device" keeps its own cookie jar; passkeys are software authenticators making real signatures.
 import {SoftAuthenticator, b64url} from "./softauthn.mjs";
 import {execFileSync} from "node:child_process";
+import {generateKeyPairSync, sign} from "node:crypto";
 
 const BASE = process.argv[2] || "http://localhost:8787";
 const ORIGIN = BASE;
@@ -368,6 +369,36 @@ const uniq = Math.random().toString(36).slice(2, 7);
   section("Page");
   const page = await fetch(BASE + "/u/" + H.pho);
   ok(page.status === 200 && /Content-Security-Policy/i.test([...page.headers.keys()].join(" ")) && (await page.text()).includes("<title>"), "profile URLs serve the app with a CSP");
+
+  section("The nightly rebuild's way to TMDB");
+  {
+    const MOCK = process.env.MOCK || "http://localhost:8790";
+    const {publicKey, privateKey} = generateKeyPairSync("rsa", {modulusLength: 2048}), other = generateKeyPairSync("rsa", {modulusLength: 2048});
+    await fetch(MOCK + "/jwks", {method: "PUT", body: JSON.stringify([Object.assign(publicKey.export({format: "jwk"}), {kid: "t1", use: "sig", alg: "RS256"})])});
+    const enc = o => Buffer.from(JSON.stringify(o)).toString("base64url"), t = Math.floor(Date.now() / 1000);
+    const token = (claims, key = privateKey, head = {alg: "RS256", typ: "JWT", kid: "t1"}) => {
+      const body = enc(head) + "." + enc(Object.assign({iss: "https://token.actions.githubusercontent.com", aud: ORIGIN, repository_id: "1427314241",
+        repository_owner_id: "270107157", nbf: t - 60, exp: t + 300}, claims));
+      return body + "." + sign("RSA-SHA256", Buffer.from(body), key).toString("base64url");
+    };
+    const ask = (path, tok, method = "GET") => fetch(BASE + "/api/build/tmdb" + path, {method, headers: Object.assign({Origin: ORIGIN}, tok ? {Authorization: "Bearer " + tok} : {})});
+    const good = token({});
+    let r = await ask("/movie/501?language=en-US&api_key=sneaky", good), j = await r.json();
+    ok(r.status === 200 && j.title === "Starfish" && r.headers.get("cache-control") === "no-store", "a run of our own workflow can look films up", j);
+    ok((await ask("/movie/501", good)).status === 200, "and again with the same token");
+    ok((await ask("/movie/501")).status === 401, "nobody else can: no token");
+    ok((await ask("/movie/501", token({repository_id: "1"}))).status === 401, "another repository's run");
+    ok((await ask("/movie/501", token({repository_owner_id: "1"}))).status === 401, "another owner");
+    ok((await ask("/movie/501", token({aud: "https://example.com"}))).status === 401, "a token meant for another site");
+    ok((await ask("/movie/501", token({iss: "https://example.com"}))).status === 401, "a token from another issuer");
+    ok((await ask("/movie/501", token({exp: t - 5}))).status === 401, "an expired token");
+    ok((await ask("/movie/501", token({}, other.privateKey))).status === 401, "a token GitHub didn't sign");
+    ok((await ask("/movie/501", enc({alg: "none", kid: "t1"}) + "." + good.split(".")[1] + "." + good.split(".")[2])).status === 401, "an unsigned token");
+    const parts = good.split(".");
+    ok((await ask("/movie/501", parts[0] + "." + enc({repository_id: "1427314241", repository_owner_id: "270107157", iss: "https://token.actions.githubusercontent.com", aud: ORIGIN, exp: t + 9e6}) + "." + parts[2])).status === 401, "a checked signature moved to another token");
+    ok((await ask("/account", good)).status === 404 && (await ask("/movie/501/lists", good)).status === 404, "only film lookups are passed on");
+    ok((await ask("/movie/501", good, "POST")).status === 405, "and only to read");
+  }
 
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);

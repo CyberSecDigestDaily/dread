@@ -20,17 +20,20 @@ const HORROR = 27;
 const keyOf = env => String(env.TMDB_KEY || "").trim();
 export const findStatus = env => json({on: !!keyOf(env)}, 200, {"Cache-Control": "public, max-age=300"});
 
-async function tmdb(env, path, params) {
+/* One request to TMDB, answered as it came. params: [name, value] pairs. */
+export async function tmdbFetch(env, path, params, cacheTtl) {
   const key = keyOf(env);
   if (!key) throw new HttpError(503, "not_configured", "Film search isn't switched on yet.");
   // TMDB_API (and TMDB_IMG) exist only so tests can point at a stand-in; production always talks to TMDB.
   const url = new URL((env.TMDB_API || API) + path);
-  for (const [k, v] of Object.entries(params || {})) url.searchParams.set(k, String(v));
+  for (const [k, v] of params) url.searchParams.set(k, String(v));
   const headers = {accept: "application/json"};
   if (key.startsWith("eyJ")) headers.authorization = "Bearer " + key; else url.searchParams.set("api_key", key);
-  let res;
-  try { res = await fetch(url, {headers, cf: {cacheTtl: 6 * 3600, cacheEverything: true}}); }
+  try { return await fetch(url, {headers, cf: {cacheTtl, cacheEverything: true}}); }
   catch (e) { throw new HttpError(502, "tmdb_unreachable", "TMDB didn't answer. Try again in a moment."); }
+}
+async function tmdb(env, path, params) {
+  const res = await tmdbFetch(env, path, Object.entries(params || {}), 6 * 3600);
   if (res.status === 404) throw new HttpError(404, "not_found", "TMDB doesn't know that film.");
   if (res.status === 401) { console.error("TMDB rejected the key"); throw new HttpError(503, "not_configured", "Film search isn't working right now."); }
   if (!res.ok) throw new HttpError(502, "tmdb_error", "TMDB had a problem. Try again in a moment.");
