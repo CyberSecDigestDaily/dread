@@ -44,12 +44,19 @@ const FILMS = {
     "watch/providers": {results: {GB: {flatrate: [{provider_name: "HBO Max"}, {provider_name: "Now TV"}]}}}}
 };
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
-let calls = 0;
+let calls = 0, jwks = [];
 createServer((req, res) => {
   calls++;
   const url = new URL(req.url, "http://x");
   const send = (code, body, type = "application/json") => { res.writeHead(code, {"Content-Type": type}); res.end(type === "application/json" ? JSON.stringify(body) : body); };
   if (url.pathname === "/calls") return send(200, {calls});
+  // Stands in for GitHub's list of signing keys: the tests put their own public key here, then sign tokens with it.
+  if (url.pathname === "/jwks") {
+    if (req.method !== "PUT") return send(200, {keys: jwks});
+    let body = "";
+    req.on("data", d => { body += d; }).on("end", () => { jwks = JSON.parse(body); send(200, {}); });
+    return;
+  }
   if (url.pathname.startsWith("/t/p/")) {
     if (!/^\/t\/p\/w(92|154|185|342|500)\/[A-Za-z0-9_-]+\.jpg$/.test(url.pathname)) return send(404, {});
     return send(200, PNG, "image/jpeg");
