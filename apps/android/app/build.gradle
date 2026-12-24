@@ -16,7 +16,7 @@ android {
 
     defaultConfig {
         applicationId "uk.co.dreadlist.app"
-        minSdk 23
+        minSdk 24
         targetSdk 36
         // The Play Store needs a higher number every upload: the workflow's run number does that.
         versionCode((env("BUILD_NUMBER") ?: "1") as Integer)
@@ -35,9 +35,6 @@ android {
     }
 
     buildTypes {
-        debug {
-            applicationIdSuffix ".debug"
-        }
         release {
             minifyEnabled true
             shrinkResources true
