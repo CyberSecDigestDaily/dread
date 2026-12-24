@@ -30,6 +30,7 @@
 <link rel="apple-touch-icon" href="/icon-180.png">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="stylesheet" href="/style.css">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"Dread List","url":"https://dreadlist.co.uk/","applicationCategory":"EntertainmentApplication","operatingSystem":"Any","description":"A horror recommender that learns your taste and shows where every film streams tonight, in your country.","offers":{"@type":"Offer","price":"0","priceCurrency":"GBP"}}</script>
 <script src="/app.js" defer></script>
 <script src="/where.js" defer></script>
 <script src="/fear.js" defer></script>
@@ -41,6 +42,7 @@
 <script src="/import.js" defer></script>
 <script src="/plan.js" defer></script>
 <script src="/diary.js" defer></script>
+<script src="/alerts.js" defer></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to the list</a>
@@ -70,7 +72,16 @@
   <noscript><p class="boot">The Dread List needs JavaScript to learn your taste. The <a href="/lists">hand-picked lists</a> work without it.</p></noscript>
 
   <section id="view-welcome" class="view" hidden aria-label="Welcome">
-    <div id="welcome"></div>
+    <div id="welcome"><div class="wel">
+      <h1>Find tonight’s horror film.</h1>
+      <p class="wel-lede">The Dread List learns your taste from what you rate, and shows you where every film streams in your country tonight: on the services you pay for, free, or to rent.</p>
+      <ol class="wel-steps">
+        <li><b>Rate what you’ve seen</b><span>Scores out of ten teach it your taste, and it shows you why it thinks you’ll like each film.</span></li>
+        <li><b>Watch tonight</b><span>Your best unseen match on the services you pay for, in the mood you’re in. More than 5,000 horror films, in more than 130 countries.</span></li>
+        <li><b>Watch together</b><span>Shared lists rank films for everyone on them.</span></li>
+        <li><b>Plan a season</b><span>12 nights of Christmas, all of October, or a hundred nights to Halloween, with a diary and a look back at your year.</span></li>
+      </ol>
+      <p><a href="/lists/top-100-horror-films">The 100 best horror films</a> · <a href="/streaming">The best horror on every streaming service</a> · <a href="/guides">Guides</a></p></div></div>
   </section>
 
   <section id="view-for" class="view" hidden aria-label="For you">
@@ -162,6 +173,7 @@
       <nav class="set-nav" aria-label="Settings sections">
         <button type="button" data-pane="account"><span>Account</span><small></small></button>
         <button type="button" data-pane="services"><span>Streaming services</span><small></small></button>
+        <button type="button" data-pane="alerts"><span>Alerts</span><small>Leaving soon, just arrived</small></button>
         <button type="button" data-pane="content"><span>Content</span><small></small></button>
         <button type="button" data-pane="look"><span>Appearance</span><small></small></button>
         <button type="button" data-pane="data"><span>Your data</span><small>Export, import, clear</small></button>
@@ -184,6 +196,11 @@
           <div class="group">
             <label class="sw"><span>Count free TV as watch tonight<small id="freeNames"></small></span><input type="checkbox" class="tog" id="cfgFree"></label>
           </div>
+        </section>
+
+        <section class="set-pane" data-pane="alerts" hidden aria-labelledby="sp-alerts">
+          <h3 id="sp-alerts">Alerts</h3>
+          <div id="alertBox"></div>
         </section>
 
         <section class="set-pane" data-pane="content" hidden aria-labelledby="sp-content">

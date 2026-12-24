@@ -28,7 +28,7 @@ function seasonOf(nights) {
 /* Nights whose film is still known, in date order. */
 const planNights = () => (cfg.plan || []).filter(([, id]) => BY.has(id)).sort((a, b) => a[0].localeCompare(b[0]));
 const plannedOn = id => { const n = (cfg.plan || []).find(x => x[1] === id); return n ? n[0] : null; };
-const savePlan = nights => setCfg({plan: nights.slice().sort((a, b) => a[0].localeCompare(b[0])).slice(0, PLAN_MAX)});
+const savePlan = nights => setCfg({plan: nights.slice().sort((a, b) => a[0].localeCompare(b[0])).slice(0, PLAN_MAX).map(([d, id]) => BY.has(id) ? [d, id, BY.get(id).t.slice(0, 80)] : [d, id])});
 
 /* ---------- Filling the nights ---------- */
 function planSource() {

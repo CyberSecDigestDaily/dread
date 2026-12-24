@@ -4,7 +4,7 @@ an invite pasted in), adding a film from TMDB, share cards, public profiles, plu
 
 Run against `wrangler dev` started with the TMDB stand-in (see tests/tmdb-mock.mjs):
     python tests/e2e.py [base_url] [shots_dir]"""
-import asyncio, io, json, os, re, sys, time, zipfile
+import asyncio, io, json, os, re, sys, time, urllib.request, zipfile
 from playwright.async_api import async_playwright
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://localhost:8787"
@@ -109,6 +109,23 @@ async def main():
         await np_.goto(BASE + "/")
         await np_.wait_for_selector("#listFor .film")
         check(not await np_.locator("#view-welcome").is_visible(), "returning visitors skip the welcome page")
+
+        slow = await person(browser, "slow", mobile=True)
+        sp = slow["page"]
+        gate = asyncio.Event()
+
+        async def hold(route):
+            await gate.wait()
+            await route.continue_()
+        await sp.route("**/data.json", hold)
+        await sp.goto(BASE + "/")
+        await sp.wait_for_selector("#welcome h1")
+        check(await sp.evaluate("FILMS.length") == 0 and "in the UK" in await sp.locator(".wel-lede").inner_text(), "the welcome shows before the films have loaded")
+        await sp.click('[data-wel="start"]')
+        check(await sp.locator('[data-wel="start"]').inner_text() == "One moment…", "starting early waits")
+        gate.set()
+        await sp.wait_for_selector("#xDlg[open] [data-ob-svc]")
+        check(sp.url.endswith("/#for"), "then carries on by itself")
 
         don = await person(browser, "don")
         pg = don["page"]
@@ -301,6 +318,7 @@ async def main():
         cn = await person(browser, "nowhere", country="CN")
         await cn["page"].goto(BASE + "/")
         await cn["page"].wait_for_selector(".wel")
+        await cn["page"].wait_for_function("() => FILMS.length")
         check("don’t have streaming info for China" in await cn["page"].locator(".wel-lede").inner_text(), "a country with no data says so")
         await cn["page"].evaluate("go('#for')")
         await cn["page"].wait_for_selector("#listFor .film")
@@ -480,6 +498,7 @@ async def main():
         await pg.wait_for_selector("#linkBox .bigcode code")
         link_code = await pg.locator("#linkBox .bigcode code").inner_text()
         check(re.match(r"^[0-9A-Z]{4}-[0-9A-Z]{4}$", link_code), "device link code shown", link_code)
+        await pg.wait_for_selector("#lqr svg", timeout=5000)   # drawn by a script that loads when it's first needed
         check(await pg.locator("#lqr svg").count() == 1, "with a QR code")
         await pg.click('.set-nav [data-pane="services"]')
         await pg.wait_for_selector('.set-pane[data-pane="services"]:not([hidden]) [data-svc="sh"]')
@@ -488,6 +507,35 @@ async def main():
         check(True, "turning on a service updates the section summary")
         await shot(don, "05b-settings-services")
         await pg.uncheck('[data-svc="sh"]')
+        await pg.click("#closeSettings")
+
+        print("\nAlerts")
+        await pg.evaluate("""() => {
+          Notification.requestPermission = () => Promise.resolve('granted');
+          Object.defineProperty(Notification, 'permission', {get: () => 'granted'});
+          let sub = null;
+          PushManager.prototype.getSubscription = () => Promise.resolve(sub);
+          PushManager.prototype.subscribe = async () => {
+            const k = await crypto.subtle.generateKey({name: 'ECDH', namedCurve: 'P-256'}, true, ['deriveBits']), raw = await crypto.subtle.exportKey('raw', k.publicKey), auth = crypto.getRandomValues(new Uint8Array(16)).buffer;
+            return sub = {endpoint: 'http://localhost:8790/push/e2e""" + UNIQ + """', getKey: n => n === 'p256dh' ? raw : auth, unsubscribe: () => { sub = null; return Promise.resolve(true); }};
+          };
+        }""")
+        await pg.evaluate("openSettings('alerts')")
+        await pg.wait_for_selector("#alOn")
+        check(not await pg.is_checked("#alOn"), "alerts are off until you ask")
+        await pg.check("#alOn")
+        await pg.wait_for_selector("#alTry")
+        check(await pg.locator("[data-alert]").count() == 3, "switching them on offers a choice of three")
+        await pg.click("#alTry")
+        await wait_toast(pg, "On its way")
+        got = json.loads(urllib.request.urlopen("http://localhost:8790/push/e2e" + UNIQ).read())
+        check(len(got) == 1, "and one can be sent to try it")
+        await pg.uncheck('[data-alert="arriving"]')
+        await pg.wait_for_function("() => fetch('/api/alerts').then(r => r.json()).then(r => r.on.arriving === 0 && r.on.leaving === 1)")
+        await shot(don, "05c-settings-alerts")
+        await pg.uncheck("#alOn")
+        await pg.wait_for_function("() => fetch('/api/alerts').then(r => r.json()).then(r => r.devices.length === 0)")
+        check(True, "switching them off forgets the device")
         await pg.click("#closeSettings")
 
         print("\nSign in another device with the code")
@@ -883,7 +931,7 @@ async def main():
         check(lead, "tonight's planned film leads when there is one")
 
         print("\nConsole")
-        for p in (new, cl, im, pub, don, tv, pho, app, m, hb, ph, am, mo, gd):
+        for p in (new, slow, cl, im, pub, don, tv, pho, app, m, hb, ph, am, mo, gd):
             errs = [e for e in p["errors"] if "favicon" not in e and "Failed to load resource" not in e]
             check(not errs, f"no console errors for {p['name']}", errs)
         await browser.close()

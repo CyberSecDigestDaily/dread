@@ -11,6 +11,26 @@ const onboarded = () => !!store.get(KEY_ONBOARDED);
 function firstVisit() {
   return !store.get(KEY_WELCOMED) && !acct.user && !Object.keys(state.films).length && location.pathname === "/";
 }
+/* Someone new shouldn't look at a blank page while the films load: the welcome doesn't need them, bar a few posters. */
+function earlyWelcome() {
+  if (!firstVisit() || location.hash || store.get(KEY_ACCT)) return;
+  where.cc = hereCC();
+  document.body.dataset.view = "welcome";
+  $("boot").hidden = true;
+  $("view-welcome").hidden = false;
+  renderWelcome();
+}
+/* A button pressed before the films are in waits for them. */
+let welPending = "";
+function welcomeGo(what) {
+  if (!FILMS.length) {
+    welPending = what;
+    document.querySelectorAll("#welcome [data-wel]").forEach(b => { b.disabled = true; if (b.dataset.wel === what) b.textContent = "One moment…"; });
+    return;
+  }
+  welPending = "";
+  if (what === "start") leaveWelcome(() => startOnboarding()); else leaveWelcome(() => openAuth("start"));
+}
 function renderWelcome() {
   const picks = FILMS.filter(f => f.cur && posterOk(f) && !f.gone && avail(f).tonight).sort((a, b) => (b._q || 0) - (a._q || 0)).slice(0, 8);
   const app = isStandalone();
@@ -23,7 +43,7 @@ function renderWelcome() {
     </div>
     <ol class="wel-steps">
       <li><b>Rate what you’ve seen</b><span>Scores out of ten teach it your taste: folk horror over slashers, slow burns over jump scares. It shows you why it thinks you’ll like each film.</span></li>
-      <li><b>Watch tonight</b><span>Your best unseen match on ${esc(andList(OWNABLE.filter(k => SVC[k] && k !== "hbos").slice(0, 3).map(k => SVC[k].n)) || "the services you pay for")} and the rest, or free, with a link to watch it. In the mood for something weird, or something gentle? Say so.</span></li>
+      <li><b>Watch tonight</b><span>Your best unseen match on ${esc((FILMS.length && andList(OWNABLE.filter(k => SVC[k] && k !== "hbos").slice(0, 3).map(k => SVC[k].n))) || "the services you pay for")}, or free, with a link to watch it. In the mood for something weird, or something gentle? Say so.</span></li>
       <li><b>Watch together</b><span>Shared lists rank films for everyone on them, so nobody gets stuck with a film they’ll hate.</span></li>
       <li><b>Plan a season</b><span>Fill 12 nights of Christmas, all of October, or a hundred nights to Halloween. Then keep a diary, and look back on your year.</span></li>
     </ol>
@@ -233,7 +253,7 @@ async function openShare(id) {
 function wireExtras() {
   document.addEventListener("click", async e => {
     const w = e.target.closest("[data-wel]");
-    if (w) { if (w.dataset.wel === "start") leaveWelcome(() => startOnboarding()); else leaveWelcome(() => openAuth("start")); return; }
+    if (w) { welcomeGo(w.dataset.wel); return; }
     const s = e.target.closest("[data-share]");
     if (s) { openShare(s.dataset.share); return; }
     const o = e.target.closest("[data-act='onboard']");

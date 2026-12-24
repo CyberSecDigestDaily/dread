@@ -109,9 +109,9 @@ export function cleanEntry(e, serverNowMs) {
    Entertainment & HBO Max and Sky include) and hbos is Standard with Ads or above, which adds the newest films. */
 const MAX_SVC = 80;
 const FLAG_KEYS = ["spiders", "snakes", "clowns", "animal-harm", "child-harm", "sexual-violence", "self-injury", "torture", "cannibalism"];
-/* Planned nights: up to 100 of [date, film id]. */
+/* Planned nights: up to 100 of [date, film id, title]. The title is for tonight's alert. */
 const cleanPlan = p => Array.isArray(p) ? p.filter(n => Array.isArray(n) && typeof n[0] === "string" && /^\d{4}-\d{2}-\d{2}$/.test(n[0]) &&
-  typeof n[1] === "string" && FILM_ID.test(n[1])).slice(0, 100).map(n => [n[0], n[1]]) : [];
+  typeof n[1] === "string" && FILM_ID.test(n[1])).slice(0, 100).map(n => { const t = (str(n[2], 80) || "").trim(); return t ? [n[0], n[1], t] : [n[0], n[1]]; }) : [];
 export function cleanCfg(c) {
   if (!c || typeof c !== "object" || Array.isArray(c)) return null;
   const svc = {}, hide = {};

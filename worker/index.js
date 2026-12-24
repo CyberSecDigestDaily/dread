@@ -11,6 +11,7 @@ import * as lists from "./lists.js";
 import {patchMe, deleteMe, exportMe, publicProfile, standings, hints} from "./account.js";
 import {allMine, putMine, deleteMine, openList, listPage} from "./mylists.js";
 import * as safety from "./safety.js";
+import * as push from "./push.js";
 import {appPage, filmPage, notFound, appLinks} from "./pages.js";
 import {build} from "./build.js";
 import {findStatus, browse, findSearch, findFilm, findAdded, addedFeed, tmdbImage} from "./find.js";
@@ -59,6 +60,11 @@ const ROUTES = [
   ["PUT", "/api/mylists/:id", (env, req, ctx, p) => putMine(env, req, ctx, p.id)],
   ["DELETE", "/api/mylists/:id", (env, req, ctx, p) => deleteMine(env, req, ctx, p.id)],
   ["GET", "/api/l/:id", (env, req, ctx, p) => openList(env, req, ctx, p.id)],
+  ["GET", "/api/alerts", (env, req, ctx) => push.status(env, req, ctx)],
+  ["PUT", "/api/alerts", (env, req, ctx) => push.choose(env, req, ctx)],
+  ["POST", "/api/alerts/device", (env, req, ctx) => push.subscribe(env, req, ctx)],
+  ["DELETE", "/api/alerts/device", (env, req, ctx) => push.unsubscribe(env, req, ctx)],
+  ["POST", "/api/alerts/try", (env, req, ctx) => push.tryOne(env, req, ctx)],
   ["POST", "/api/report", (env, req, ctx) => safety.report(env, req, ctx)],
   ["GET", "/api/blocks", (env, req, ctx) => safety.blocked(env, req, ctx)],
   ["PUT", "/api/blocks/:handle", (env, req, ctx, p) => safety.block(env, req, ctx, p.handle)],
@@ -114,6 +120,9 @@ Disallow: /l/
 
 Sitemap: https://dreadlist.co.uk/sitemap.xml
 `;
+/* Proves to Google that this site is ours, for Search Console. Public by design. Served here because the static files
+   answer .html addresses with a redirect, which Google won't take. Removing it drops the site from Search Console. */
+const GOOGLE = "/googlefa7b9c8ca7dbe7bc.html";
 const text = (body, maxAge) => new Response(body, {headers: {"Content-Type": "text/plain; charset=utf-8", "Cache-Control": `public, max-age=${maxAge}`}});
 
 export default {
@@ -131,6 +140,7 @@ export default {
     }
     if (url.pathname === "/.well-known/security.txt") return withHeaders(text(SECURITY_TXT, 86400), "api");
     if (url.pathname === "/robots.txt") return withHeaders(text(ROBOTS_TXT, 86400), "api");
+    if (url.pathname === GOOGLE) return withHeaders(new Response("google-site-verification: " + GOOGLE.slice(1), {headers: {"Content-Type": "text/html; charset=utf-8", "X-Robots-Tag": "noindex"}}), "api");
     const links = url.pathname.startsWith("/.well-known/") ? appLinks(env, url.pathname) : null;
     if (links) return withHeaders(links, "api");
     if (url.pathname.startsWith("/film/")) return filmPage(env, request, url);
@@ -150,6 +160,8 @@ export default {
   },
 
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(cleanup(env));
+    // Every hour: alerts for wherever it's teatime. Once a night: the tidy-up.
+    ctx.waitUntil(push.teatime(env, event.scheduledTime).catch(e => console.error("Alerts failed:", String(e))));
+    if (new Date(event.scheduledTime).getUTCHours() === 3) ctx.waitUntil(cleanup(env));
   }
 };

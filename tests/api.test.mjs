@@ -2,6 +2,7 @@
 // Each "device" keeps its own cookie jar; passkeys are software authenticators making real signatures.
 import {SoftAuthenticator, b64url} from "./softauthn.mjs";
 import {execFileSync} from "node:child_process";
+import {mkdirSync, writeFileSync} from "node:fs";
 import {generateKeyPairSync, sign} from "node:crypto";
 
 const BASE = process.argv[2] || "http://localhost:8787";
@@ -99,7 +100,7 @@ const uniq = Math.random().toString(36).slice(2, 7);
     "tm1003": {t: "not a date", s: 5},
     "tm1004": {t: iso(86400 * 30), s: 4}
   }, cfg: {svc: {nf: 1, pv: 1, hbo: 1, hbos: 1, hulu: 1, "ev<il>": 1, off: 0}, cc: "US", free: 1, hide: {spiders: 1}, theme: "dark", share: 1, en: 0,
-    plan: [["2026-10-31", "tm2001"], ["31/10/2026", "tm2001"], ["2026-11-01", "../etc"], "junk", ["2026-11-02", "lake-mungo-2008", "extra"]], t: t0}});
+    plan: [["2026-10-31", "tm2001"], ["31/10/2026", "tm2001"], ["2026-11-01", "../etc"], "junk", ["2026-11-02", "lake-mungo-2008", "Lake Mungo", "extra"]], t: t0}});
   ok(r.status === 200 && r.data.rev >= 1, "push returns a revision", r.data);
   const films = r.data.films;
   ok(films["lake-mungo-2008"] && films["lake-mungo-2008"].s === 9 && films["lake-mungo-2008"].r === "loved", "rating stored with its tier");
@@ -108,7 +109,7 @@ const uniq = Math.random().toString(36).slice(2, 7);
   ok(!films["BAD ID"] && !films.tm1003, "bad ids and timestamps are dropped");
   ok(films.tm1004 && Date.parse(films.tm1004.t) <= Date.now() + 5000, "future timestamps are pulled back to now");
   ok(r.data.cfg && r.data.cfg.svc.nf === 1 && r.data.cfg.svc.hbo === 1 && r.data.cfg.svc.hbos === 1 && r.data.cfg.svc.hulu === 1 && Object.keys(r.data.cfg.svc).length === 5 && r.data.cfg.cc === "US" && r.data.cfg.hide.spiders === 1 && r.data.cfg.theme === "dark", "settings stored and cleaned, with services and a country from anywhere", r.data.cfg);
-  ok(JSON.stringify(r.data.cfg.plan) === JSON.stringify([["2026-10-31", "tm2001"], ["2026-11-02", "lake-mungo-2008"]]), "planned nights sync, with anything malformed dropped", r.data.cfg.plan);
+  ok(JSON.stringify(r.data.cfg.plan) === JSON.stringify([["2026-10-31", "tm2001"], ["2026-11-02", "lake-mungo-2008", "Lake Mungo"]]), "planned nights sync, with anything malformed dropped", r.data.cfg.plan);
   const rev1 = r.data.rev;
   r = await don.post("/api/state", {since: rev1, films: {"lake-mungo-2008": {t: iso(-3600), s: 2}}});
   ok(!r.data.films["lake-mungo-2008"], "an older change loses (last writer wins)");
@@ -361,6 +362,72 @@ const uniq = Math.random().toString(36).slice(2, 7);
     await don.del("/api/lists/" + l.id);
   }
 
+  section("Alerts");
+  {
+    const don = donPhone, PUSH = "http://localhost:8790/push/";
+    const ua = await crypto.subtle.generateKey({name: "ECDH", namedCurve: "P-256"}, true, ["deriveBits"]), secret = crypto.getRandomValues(new Uint8Array(16));
+    const raw = new Uint8Array(await crypto.subtle.exportKey("raw", ua.publicKey)), p256dh = b64url(raw), auth = b64url(secret);
+    const hk = async (salt, ikm, info, n) => new Uint8Array(await crypto.subtle.deriveBits({name: "HKDF", hash: "SHA-256", salt, info}, await crypto.subtle.importKey("raw", ikm, "HKDF", false, ["deriveBits"]), n * 8));
+    // What a browser does with a push message: RFC 8291, from the other end.
+    const open = async b64 => {
+      const m = new Uint8Array(Buffer.from(b64, "base64")), salt = m.slice(0, 16), n = m[20], from = m.slice(21, 21 + n), body = m.slice(21 + n), T = s => new TextEncoder().encode(s);
+      const shared = new Uint8Array(await crypto.subtle.deriveBits({name: "ECDH", public: await crypto.subtle.importKey("raw", from, {name: "ECDH", namedCurve: "P-256"}, false, [])}, ua.privateKey, 256));
+      const ikm = await hk(secret, shared, Buffer.concat([T("WebPush: info\0"), raw, from]), 32);
+      const key = await crypto.subtle.importKey("raw", await hk(salt, ikm, T("Content-Encoding: aes128gcm\0"), 16), "AES-GCM", false, ["decrypt"]);
+      const text = new Uint8Array(await crypto.subtle.decrypt({name: "AES-GCM", iv: await hk(salt, ikm, T("Content-Encoding: nonce\0"), 12)}, key, body));
+      return JSON.parse(new TextDecoder().decode(text.slice(0, text.lastIndexOf(2))));
+    };
+    const got = async id => (await fetch(PUSH + id)).json();
+    const hourNow = new Date().getUTCHours(), off = (17 - hourNow + 36) % 24 - 12, tz = off === 0 ? "Etc/GMT" : `Etc/GMT${off > 0 ? "-" : "+"}${Math.abs(off)}`;
+    ok((await anon.get("/api/alerts")).status === 401, "alerts need an account");
+    let r = await don.get("/api/alerts");
+    ok(r.data.key.length === 87 && !r.data.devices.length && r.data.on.leaving === 1, "there's a key to sign them with, and nothing on yet", r.data);
+    for (const endpoint of ["https://evil.example/x", "http://169.254.169.254/latest", "https://fcm.googleapis.com.evil.example/x", "https://fcm.googleapis.com:8443/x", "javascript:1"])
+      ok((await don.post("/api/alerts/device", {endpoint, p256dh, auth, tz, cc: "GB"})).status === 400, "only real push services: not " + endpoint);
+    ok((await don.post("/api/alerts/device", {endpoint: PUSH + "a1", p256dh: "abcd", auth, tz, cc: "GB"})).status === 400, "with proper keys");
+    ok((await don.post("/api/alerts/device", {endpoint: PUSH + "a1", p256dh, auth, tz, cc: "GB"})).status === 200, "a device can switch them on");
+    await don.post("/api/alerts/device", {endpoint: PUSH + "gone", p256dh, auth, tz, cc: "GB"});
+    ok((await don.get("/api/alerts")).data.devices.length === 2, "and another");
+    ok((await don.post("/api/alerts/try", {})).status === 200, "one can be sent straight away");
+    let m = await got("a1");
+    const msg = m.length === 1 && await open(m[0].body);
+    ok(msg && msg.title === "Alerts are on" && msg.url === "/#want" && m[0].headers["content-encoding"] === "aes128gcm", "which the browser can decrypt", msg);
+    const [, jwt, k] = /^vapid t=([^,]+), k=(.+)$/.exec(m[0].headers.authorization) || [], [h, c, sig] = (jwt || "").split(".");
+    const vk = await crypto.subtle.importKey("raw", Buffer.from(k, "base64url"), {name: "ECDSA", namedCurve: "P-256"}, false, ["verify"]), claims = JSON.parse(Buffer.from(c, "base64url"));
+    ok(k === r.data.key && claims.aud === "http://localhost:8790" && claims.exp > Date.now() / 1000 && await crypto.subtle.verify({name: "ECDSA", hash: "SHA-256"}, vk, Buffer.from(sig, "base64url"), new TextEncoder().encode(h + "." + c)), "signed by us, for that push service");
+    ok((await don.get("/api/alerts")).data.devices.length === 1, "a browser that has gone is forgotten");
+    if (process.env.REPO) {
+      const day = n => { const d = new Date(Date.now() + off * 36e5 + n * 864e5); return d.toISOString().slice(0, 10); };
+      mkdirSync(process.env.REPO + "/docs/alerts", {recursive: true});
+      writeFileSync(process.env.REPO + "/docs/alerts/GB.json", JSON.stringify({names: {}, leave: {tm9001: [["nf", day(2)]], tm9002: [["nf", day(2)], ["*", ["pv"]]], tm9003: [["sh", day(2)]]}, new: {tm9004: ["pv", day(-1)]}}));
+      const want = (t, id) => ({[id]: {t: iso(-5), w: 1, f: {t, y: 2020}}});
+      await don.post("/api/state", {since: 0, films: Object.assign({}, want("Going Soon", "tm9001"), want("Staying Put", "tm9002"), want("Not My Service", "tm9003"), want("Just Landed", "tm9004")),
+        cfg: {svc: {nf: 1, pv: 1}, cc: "GB", plan: [[day(0), "tm9005", "Planned Film"]], t: iso()}});
+      await new Promise(ok => setTimeout(ok, 1500));
+      const tick = () => fetch(BASE + "/__scheduled?cron=7+*+*+*+*").then(x => x.text());
+      await tick(); await new Promise(ok => setTimeout(ok, 800));
+      m = await got("a1");
+      const tea = m.length === 2 && await open(m[1].body);
+      ok(tea && tea.title === "Tonight: Planned Film" && /Going Soon leaves Netflix on \w+day/.test(tea.body) && /Just Landed is on Prime Video/.test(tea.body) && !/Staying Put|Not My Service/.test(tea.body), "at teatime: tonight's film, what's leaving and what's arrived, on your own services only", tea);
+      await tick(); await new Promise(ok => setTimeout(ok, 600));
+      ok((await got("a1")).length === 2, "and never twice in a day");
+      sql(`UPDATE users SET alerts = json_remove(alerts, '$.told.day') WHERE handle = '${H.don}'`);
+      await tick(); await new Promise(ok => setTimeout(ok, 600));
+      ok((await got("a1")).length === 2, "nor the same news the next day");
+      await don.post("/api/alerts/device", {endpoint: PUSH + "a2", p256dh, auth, tz: off === 5 ? "Etc/GMT+3" : "Etc/GMT-5", cc: "GB"});
+      sql(`UPDATE users SET alerts = NULL WHERE handle = '${H.don}'`);
+      await don.put("/api/alerts", {leaving: 0, arriving: 1, tonight: 0});
+      await tick(); await new Promise(ok => setTimeout(ok, 600));
+      m = await got("a1");
+      const last = await open(m[m.length - 1].body);
+      ok(m.length === 3 && last.title === "Just Landed is on Prime Video" && last.url === "/#film=tm9004", "only the kinds you asked for", last);
+      ok(!(await got("a2")).length, "and only where it's teatime");
+    }
+    ok((await don.del("/api/alerts/device")).status === 200, "switching off nothing is fine");
+    await don.req("DELETE", "/api/alerts/device", {endpoint: PUSH + "a1"});
+    ok(!(await don.get("/api/alerts")).data.devices.some(d => d.endpoint.endsWith("a1")), "a device can switch them off");
+  }
+
   section("Rate limits");
   let limited = false;
   for (let i = 0; i < 12 && !limited; i++) limited = (await new Device("brute").post("/api/auth/recover", {handle: H.pho, code: "AAAABBBBCCCCDDDD"})).status === 429;
@@ -381,7 +448,23 @@ const uniq = Math.random().toString(36).slice(2, 7);
     ok(out[0].results[0].orphans === 0 && out[0].results[0].s2 === 0, "no orphaned rows left behind", out[0].results);
   }
 
+  section("The page's scripts");
+  {
+    // They share one scope, so a name used twice stops the second script from running at all.
+    const page = await (await fetch(BASE + "/")).text(), files = [...page.matchAll(/<script src="(\/[a-z]+\.js)"/g)].map(m => m[1]), seen = new Map(), twice = [];
+    for (const f of files) for (const m of (await (await fetch(BASE + f)).text()).matchAll(/^(?:async )?(?:function\*? |const |let |var |class )([A-Za-z_$][\w$]*)/gm)) {
+      if (seen.has(m[1])) twice.push(m[1] + " in " + seen.get(m[1]) + " and " + f); else seen.set(m[1], f);
+    }
+    ok(files.length >= 12 && !twice.length, "no two use the same name", twice);
+    const sw = await (await fetch(BASE + "/sw.js")).text();
+    ok(files.every(f => sw.includes(`"${f}"`)), "and the offline copy has them all", files.filter(f => !sw.includes(`"${f}"`)));
+  }
+
   section("Well-known files and headers");
+  {
+    const g = await fetch(BASE + "/googlefa7b9c8ca7dbe7bc.html", {redirect: "manual"});
+    ok(g.status === 200 && await g.text() === "google-site-verification: googlefa7b9c8ca7dbe7bc.html", "Google can check the site is ours");
+  }
   const sec = await fetch(BASE + "/.well-known/security.txt");
   ok(sec.status === 200 && /^Contact: /m.test(await sec.text()), "security.txt is served");
   const rob = await fetch(BASE + "/robots.txt");

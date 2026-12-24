@@ -1,4 +1,4 @@
-// A stand-in for TMDB's API and image server, for the tests. Run: node tests/tmdb-mock.mjs [port]
+// A stand-in for TMDB's API and image server (and GitHub's keys, and a push service), for the tests. Run: node tests/tmdb-mock.mjs [port]
 // Then start wrangler dev with --var TEST_CC:1 (lets tests say which country they're in) --var TMDB_KEY:eyJtest --var TMDB_API:http://localhost:<port>/3 --var TMDB_IMG:http://localhost:<port>/t/p/
 import {createServer} from "node:http";
 
@@ -47,6 +47,7 @@ const FILMS = {
 };
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 let calls = 0, jwks = [];
+const pushed = [];
 createServer((req, res) => {
   calls++;
   const url = new URL(req.url, "http://x");
@@ -57,6 +58,17 @@ createServer((req, res) => {
     if (req.method !== "PUT") return send(200, {keys: jwks});
     let body = "";
     req.on("data", d => { body += d; }).on("end", () => { jwks = JSON.parse(body); send(200, {}); });
+    return;
+  }
+  // Stands in for a browser's push service: keeps what it's sent, for the tests to decrypt.
+  if (url.pathname.startsWith("/push/")) {
+    if (req.method === "GET") return send(200, pushed.filter(p => p.to === url.pathname));
+    const parts = [];
+    req.on("data", d => parts.push(d)).on("end", () => {
+      if (url.pathname === "/push/gone") return send(410, {});
+      pushed.push({to: url.pathname, headers: req.headers, body: Buffer.concat(parts).toString("base64")});
+      send(201, {});
+    });
     return;
   }
   if (url.pathname.startsWith("/t/p/")) {

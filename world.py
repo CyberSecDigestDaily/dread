@@ -403,6 +403,34 @@ def addresses(imdb_ids):
     return out
 
 
+# ---------- What the Worker needs for alerts ----------
+
+def alerts(pool, page_id, places):
+    """docs/alerts/<CC>.json: what's leaving in the next week (only the UK's data has dates) and what has just arrived, by
+    film. Small, because the Worker reads it every hour (worker/push.js)."""
+    out = DOCS / "alerts"
+    out.mkdir(exist_ok=True)
+    soon, since = (TODAY + dt.timedelta(days=8)).isoformat(), (TODAY - dt.timedelta(days=4)).isoformat()
+    for cc in places:
+        where = json.loads((WHERE / f"{cc}.json").read_text(encoding="utf-8"))
+        names = {s[0]: s[1] for s in where["svc"]}
+        news = {"new": {page_id[t]: [key, day] for t, (day, key) in where["n"].items() if t in page_id and day >= since}}
+        if cc == HOME:
+            names, leave, fresh = {}, {}, {}
+            for f in pool:
+                going = [[o[0], o[2]] for o in f.get("o") or [] if len(o) > 2 and o[2] and o[2] <= soon]
+                if going:
+                    leave[f["id"]] = going
+                    stay = [o[0] for o in f["o"] if not (len(o) > 2 and o[2] and o[2] <= soon)]
+                    if stay:
+                        leave[f["id"]].append(["*", stay])
+                if f.get("nw") and f["nw"][0] >= since:
+                    fresh[f["id"]] = [f["nw"][1], f["nw"][0]]
+            news = {"leave": leave, "new": fresh}
+        used = {v[0] for v in news["new"].values()}
+        write(out / f"{cc}.json", {"names": {k: n for k, n in names.items() if k in used}, **news})
+
+
 # ---------- Main ----------
 
 def load_state():
@@ -557,6 +585,7 @@ def main():
         if cc not in kept:
             p.unlink()
     write(WHERE / "index.json", {"v": 1, "countries": sorted(index, key=lambda r: -r[1])})
+    alerts(pool, page_id, kept)
     log(f"Countries: {len(index)}. Most films: " + ", ".join(f"{cc} {n}" for cc, n in sorted(index, key=lambda r: -r[1])[:12]))
 
     # 6. Direct addresses.
