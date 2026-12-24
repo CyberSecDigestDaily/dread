@@ -1,7 +1,8 @@
 "use strict";
 /* Plan: a run of horror nights, a weekend or a hundred, filled from your best unseen matches (or your watchlist, or a shared list's). Films
    leaving your services come before they go, neighbouring nights differ, long films avoid school nights, and the best
-   match is kept for last. The plan is a list of [date, film id] in your settings, so it syncs with your account.
+   match is kept for last. The plan is a list of [date, film id] in your settings, so it syncs with your account. Two
+   films on one date are a double feature, in the order they're listed.
    Uses globals from app.js, account.js and together.js. */
 
 const PLAN_MAX = 100, PLAN_SIZES = [[3, "3 nights"], [7, "A week"], [13, "13"], [31, "31"], [100, "100"]];
@@ -21,12 +22,13 @@ function planSeasons() {
 }
 /* A plan that runs to the last night of one of them goes by its name: the shortest it fits inside. */
 function seasonOf(nights) {
-  if (nights.length < 7) return "";
+  if (nightCount(nights) < 7) return "";
   const s = planSeasons().filter(s => nights[nights.length - 1][0] === s.last && nights[0][0] >= addDays(s.last, 1 - s.full)).sort((a, b) => a.full - b.full)[0];
   return s ? s.name : "";
 }
 /* Nights whose film is still known, in date order. */
 const planNights = () => (cfg.plan || []).filter(([, id]) => BY.has(id)).sort((a, b) => a[0].localeCompare(b[0]));
+const nightCount = nights => new Set(nights.map(n => n[0])).size;
 const plannedOn = id => { const n = (cfg.plan || []).find(x => x[1] === id); return n ? n[0] : null; };
 const savePlan = nights => setCfg({plan: nights.slice().sort((a, b) => a[0].localeCompare(b[0])).slice(0, PLAN_MAX).map(([d, id]) => BY.has(id) ? [d, id, BY.get(id).t.slice(0, 80)] : [d, id])});
 
@@ -74,12 +76,45 @@ function fillPlan() {
   });
   return out;
 }
+/* The other half of a double feature: something of the same kind that you'd like, and not too long. */
+function pickPair(first, day, used) {
+  const tags = new Set([...(first.tg || []), ...(first.ta || [])]);
+  let best = null, top = -Infinity;
+  for (const {f, s, leave} of planCandidates()) {
+    if (used.has(f.id) || (leave && leave < day)) continue;
+    let v = s + 0.3 * Math.min(3, [...(f.tg || []), ...(f.ta || [])].filter(t => tags.has(t)).length);
+    if (mainTag(f) && mainTag(f) === mainTag(first)) v += 0.5;
+    if ((f.dir || [])[0] && (f.dir || [])[0] === (first.dir || [])[0]) v += 0.3;
+    if ((f.rn || 100) + (first.rn || 100) > 210) v -= 0.6;
+    if (v > top) { top = v; best = f; }
+  }
+  return best;
+}
+/* A second film for a night, straight after its first. */
+function doubleNight(id) {
+  const nights = planNights(), i = nights.findIndex(n => n[1] === id);
+  if (i < 0) return;
+  if (nights.length >= PLAN_MAX) { toast(`A plan holds ${PLAN_MAX} films. Remove one first.`); return; }
+  const f = pickPair(BY.get(id), nights[i][0], new Set([...nights.map(n => n[1]), ...pl.skip]));
+  if (!f) { toast("Nothing else fits that night."); return; }
+  nights.splice(i + 1, 0, [nights[i][0], f.id]);
+  savePlan(nights);
+  toast(`${BY.get(id).t}, then ${f.t}`);
+}
+/* Move a film to a night you choose. If that night has films already, the two nights trade places. */
+function moveNight(id, day) {
+  const nights = planNights(), from = plannedOn(id);
+  if (!from || from === day) return;
+  const taken = nights.some(n => n[0] === day);
+  savePlan(nights.map(n => taken && n[0] === day ? [from, n[1]] : n[1] === id || (taken && n[0] === from) ? [day, n[1]] : n));
+  toast(`${BY.get(id).t} is on for ${day === todayISO() ? "tonight" : planDay(day, true)}`);
+}
 function swapNight(id) {
   const nights = planNights(), i = nights.findIndex(n => n[1] === id);
   if (i < 0) return;
   pl.skip.add(id);
-  const used = new Set([...nights.map(n => n[1]), ...pl.skip]);
-  const f = pickNight(planCandidates(), nights[i][0], [nights[i - 1], nights[i + 1]].map(n => n && BY.get(n[1])), used);
+  const used = new Set([...nights.map(n => n[1]), ...pl.skip]), day = nights[i][0], pair = nights.find((n, k) => k !== i && n[0] === day);
+  const f = pair ? pickPair(BY.get(pair[1]), day, used) : pickNight(planCandidates(), day, [nights[i - 1], nights[i + 1]].map(n => n && BY.get(n[1])), used);
   if (!f) { toast("Nothing else fits that night."); return; }
   nights[i] = [nights[i][0], f.id];
   savePlan(nights);
@@ -88,7 +123,7 @@ function swapNight(id) {
 function togglePlan(id) {
   const nights = cfg.plan || [], f = BY.get(id), on = plannedOn(id);
   if (on) { savePlan(nights.filter(n => n[1] !== id)); toast(`Took ${f.t} off your plan`); return; }
-  if (nights.length >= PLAN_MAX) { toast(`A plan holds ${PLAN_MAX} nights. Remove one first.`); return; }
+  if (nights.length >= PLAN_MAX) { toast(`A plan holds ${PLAN_MAX} films. Remove one first.`); return; }
   const taken = new Set(nights.map(n => n[0]));
   let d = todayISO();
   while (taken.has(d)) d = addDays(d, 1);
@@ -118,13 +153,15 @@ function planICS(nights) {
   };
   const stamp = new Date().toISOString().replace(/[-:]|\.\d+/g, "");
   const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Dread List//Plan//EN", "CALSCALE:GREGORIAN"];
+  // Nine o'clock, and a double feature's second film a quarter of an hour after the first ends.
+  const at = (d, m) => `${addDays(d, Math.floor(m / 1440)).replace(/-/g, "")}T${String(Math.floor(m % 1440 / 60)).padStart(2, "0")}${String(m % 60).padStart(2, "0")}00`;
+  let last = "", start = 0;
   for (const [d, id] of nights) {
-    const f = BY.get(id), mins = f.rn || 100, end = 21 * 60 + mins, day = d.replace(/-/g, "");
-    const endDay = end >= 1440 ? addDays(d, 1).replace(/-/g, "") : day, e = end % 1440;
-    lines.push("BEGIN:VEVENT", `UID:${d}-${id}@dreadlist.co.uk`, `DTSTAMP:${stamp}`, `DTSTART:${day}T210000`,
-      `DTEND:${endDay}T${String(Math.floor(e / 60)).padStart(2, "0")}${String(e % 60).padStart(2, "0")}00`,
+    const f = BY.get(id), end = (start = d === last ? start : 21 * 60) + (f.rn || 100);
+    lines.push("BEGIN:VEVENT", `UID:${d}-${id}@dreadlist.co.uk`, `DTSTAMP:${stamp}`, `DTSTART:${at(d, start)}`, `DTEND:${at(d, end)}`,
       `SUMMARY:${text(`${f.t}${f.y ? ` (${f.y})` : ""}`)}`,
       `DESCRIPTION:${text([whereText(f) && `Watch: ${whereText(f)}`, f.rn && runtime(f.rn), filmURL(f)].filter(Boolean).join("\n"))}`, "END:VEVENT");
+    last = d; start = end + 15;
   }
   return lines.concat("END:VCALENDAR").map(fold75).join("\r\n") + "\r\n";
 }
@@ -142,7 +179,7 @@ async function planToCalendar() {
 }
 async function sharePlan() {
   const nights = planNights();
-  const body = `${seasonOf(nights) || `${plural(nights.length, "night")} of horror`}\n` + nights.slice(0, 31).map(([d, id]) => { const f = BY.get(id), w = whereText(f); return `${planDay(d, true)}: ${f.t}${f.y ? ` (${f.y})` : ""}${w ? `, ${w}` : ""}`; }).join("\n") + (nights.length > 31 ? `\n…and ${nights.length - 31} more nights` : "");
+  const body = `${seasonOf(nights) || `${plural(nightCount(nights), "night")} of horror`}\n` + nights.slice(0, 31).map(([d, id], i) => { const f = BY.get(id), w = whereText(f); return `${i && nights[i - 1][0] === d ? "then" : planDay(d, true) + ":"} ${f.t}${f.y ? ` (${f.y})` : ""}${w ? `, ${w}` : ""}`; }).join("\n") + (nights.length > 31 ? `\n…and ${nights.length - 31} more films` : "");
   const url = location.origin + "/";
   if (navigator.share) { try { await navigator.share({text: body, url}); return; } catch (e) { if (e && e.name === "AbortError") return; } }
   try { await navigator.clipboard.writeText(body + "\n" + url); toast("Plan copied"); } catch (e) { window.prompt("Copy your plan", body); }
@@ -173,14 +210,15 @@ function renderPlan() {
   const seen = nights.filter(([, id]) => isDone(eff(id))).length, today = todayISO();
   const mins = nights.reduce((n, [, id]) => n + (BY.get(id).rn || 0), 0);
   box.innerHTML = `<div class="tg-intro"><h2>${esc(seasonOf(nights) || "Your nights")}</h2>
-      <p class="sub">${esc(planDay(nights[0][0], true))}${nights.length > 1 ? ` to ${esc(planDay(nights[nights.length - 1][0], true))}` : ""} · ${plural(nights.length, "film")}, ${Math.round(mins / 60)} hours${seen ? ` · ${seen} watched` : ""}</p>
+      <p class="sub">${esc(planDay(nights[0][0], true))}${nights.length > 1 ? ` to ${esc(planDay(nights[nights.length - 1][0], true))}` : ""} · ${plural(nights.length, "film")}, ${Math.round(mins / 60)} hours${seen ? ` · ${seen} watched` : ""}. Tap a date to move its film.</p>
       <div class="btns left"><button type="button" class="btn" data-pl="ics">Add to calendar</button><button type="button" class="btn ghost" data-pl="share">Share</button>
         ${nights.length < PLAN_MAX ? `<button type="button" class="btn ghost" data-pl="more">Add a night</button>` : ""}<button type="button" class="btn ghost" data-pl="clear">Start again</button></div></div>
     ${nights.length >= 7 ? `<p class="pl-bar" role="img" aria-label="${seen} of ${nights.length} watched"><i data-w="${(seen / nights.length).toFixed(3)}"></i></p>` : ""}
     <div class="list">${nights.map(([d, id], i) => {
-      const f = BY.get(id), done = isDone(eff(id)), month = nights.length > 20 && (!i || nights[i - 1][0].slice(0, 7) !== d.slice(0, 7));
-      return (month ? `<div class="sect"><h2>${esc(new Date(d + "T12:00:00Z").toLocaleDateString(LOC(), {month: "long"}))}</h2><span>${plural(nights.filter(n => n[0].slice(0, 7) === d.slice(0, 7)).length, "night")}</span></div>` : "") + rowHTML(f, {left: `<div class="m day${d === today ? " now" : ""}" title="${esc(planDay(d, true))}"><b>${Number(d.slice(8))}</b><small>${d === today ? "Tonight" : esc(planDay(d))}</small></div>`,
-        acts: done ? null : `<button type="button" class="act" data-act="seen" title="Seen it: rate it">Seen it</button><button type="button" class="act quiet" data-pl="swap">Swap</button><button type="button" class="act quiet" data-pl="drop">Remove</button>`});
+      const f = BY.get(id), done = isDone(eff(id)), then = i > 0 && nights[i - 1][0] === d, pair = then || (nights[i + 1] || [])[0] === d, month = nights.length > 20 && (!i || nights[i - 1][0].slice(0, 7) !== d.slice(0, 7));
+      return (month ? `<div class="sect"><h2>${esc(new Date(d + "T12:00:00Z").toLocaleDateString(LOC(), {month: "long"}))}</h2><span>${plural(nightCount(nights.filter(n => n[0].slice(0, 7) === d.slice(0, 7))), "night")}</span></div>` : "") + rowHTML(f, {left: then ? `<div class="m day then" title="${esc(planDay(d, true))}, second film"><b aria-hidden="true">+</b><small>Then</small></div>`
+        : `<div class="m day${d === today ? " now" : ""}" title="${esc(planDay(d, true))}: tap to move it"><b>${Number(d.slice(8))}</b><small>${d === today ? "Tonight" : esc(planDay(d))}</small>${done ? "" : `<input type="date" class="pl-date" data-pl="date" value="${d}" min="${today}" aria-label="Move ${esc(f.t)}, on ${esc(planDay(d, true))}, to another night">`}</div>`,
+        acts: done ? null : `<button type="button" class="act" data-act="seen" title="Seen it: rate it">Seen it</button><button type="button" class="act quiet" data-pl="swap" title="Pick something else for this night">Swap</button>${pair || nights.length >= PLAN_MAX ? "" : `<button type="button" class="act quiet" data-pl="double" title="Add a second film that goes with it">Double</button>`}<button type="button" class="act quiet" data-pl="drop">Remove</button>`});
     }).join("")}</div>`;
   box.querySelectorAll(".pl-bar i").forEach(i => i.style.setProperty("--w", i.dataset.w));
 }
@@ -211,6 +249,8 @@ function wirePlan() {
       if (nights.length < pl.nights) toast(`Only ${plural(nights.length, "film")} fit. Add more services or loosen a filter for the rest.`);
     }
     else if (a === "swap") swapNight(id);
+    else if (a === "double") doubleNight(id);
+    else if (a === "date") { try { b.showPicker(); } catch (x) { /* typing the date still works */ } }
     else if (a === "drop") savePlan((cfg.plan || []).filter(n => n[1] !== id));
     else if (a === "more") {
       const nights = planNights(), last = nights[nights.length - 1], day = addDays(last[0] < todayISO() ? addDays(todayISO(), -1) : last[0], 1);
@@ -230,7 +270,11 @@ function wirePlan() {
   });
   document.addEventListener("change", e => {
     const t = e.target;
-    if (t.id === "plFrom") pl.season = "", pl.from = /^\d{4}-\d{2}-\d{2}$/.test(t.value) && t.value >= todayISO() ? t.value : todayISO();
+    if (t.dataset.pl === "date") {
+      const row = t.closest("[data-id]");
+      if (/^\d{4}-\d{2}-\d{2}$/.test(t.value) && t.value >= todayISO()) moveNight(row.dataset.id, t.value); else renderPlan();
+    }
+    else if (t.id === "plFrom") pl.season = "", pl.from = /^\d{4}-\d{2}-\d{2}$/.test(t.value) && t.value >= todayISO() ? t.value : todayISO();
     else if (t.id === "plMine") pl.mine = t.checked;
     else if (t.id === "plWho") { pl.who = t.value; renderPlan(); }
   });

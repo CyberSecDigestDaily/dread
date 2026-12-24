@@ -939,7 +939,7 @@ function tellTonight(pool) {
 /* Under Watch tonight: tonight's planned film, or a way to start a plan. */
 function planLineHTML() {
   if (typeof plannedTonight !== "function") return "";
-  const p = plannedTonight(), n = planNights().length;
+  const p = plannedTonight(), n = nightCount(planNights());
   return `<p class="pl-line">${p ? `On your plan tonight: <button type="button" class="linkish" data-act="openid" data-id2="${esc(p.id)}">${esc(p.t)}</button>. ` : ""}<a class="linkish" href="/#plan">${n ? `Your ${plural(n, "planned night")}` : "Plan a few nights"}</a></p>`;
 }
 /* A first visit: what to do to make the list your own, and how far along you are. */

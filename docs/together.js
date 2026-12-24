@@ -11,11 +11,13 @@ const tg = {pick: null, board: null, lists: null, listsLoading: false, detail: n
 function invalidateLists() { tg.lists = null; tg.detail = null; tg.detailId = null; tg.models = null; }
 const rerender = () => { if (FILMS.length) refresh({keepBar: true}); };
 
-async function loadLists() {
-  if (!acct.user || tg.listsLoading) return;
-  tg.listsLoading = true;
-  try { tg.lists = (await api("GET", "/api/lists")).lists; tg.loadedAt = Date.now(); } catch (e) { tg.lists = tg.lists || []; tg.listsErr = e.message; }
-  finally { tg.listsLoading = false; }
+/* One request at a time: anyone asking while it's on its way waits for that one. */
+function loadLists() {
+  if (!acct.user) return Promise.resolve();
+  return tg.listsLoading || (tg.listsLoading = (async () => {
+    try { tg.lists = (await api("GET", "/api/lists")).lists; tg.loadedAt = Date.now(); } catch (e) { tg.lists = tg.lists || []; tg.listsErr = e.message; }
+    finally { tg.listsLoading = null; }
+  })());
 }
 async function loadList(id) {
   tg.loading = id; tg.detailErr = null;

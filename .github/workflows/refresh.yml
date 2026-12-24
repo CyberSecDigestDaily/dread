@@ -67,16 +67,28 @@ jobs:
             docs/more.json
             docs/lines.json
             docs/links.json
-            docs/vault.json
-            docs/people.json
           key: world-${{ github.run_id }}
           restore-keys: world-
+
+      # A saved cache is only found again by the exact same list of paths, so new files get a step of their own.
+      - name: Restore the vault and casts
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            docs/vault.json
+            docs/people.json
+          key: vault-${{ github.run_id }}
+          restore-keys: vault-
 
       - name: Look up every country (TMDB, Wikidata)
         continue-on-error: true
         run: |
           pip install --quiet --require-hashes --only-binary=:all: -r requirements-pages.txt
           python world.py
+
+      # Never publish a site that has lost its other countries: without them, stop here and leave yesterday's up.
+      - name: Check the other countries are there
+        run: test "$(ls docs/where/*.json | wc -l)" -gt 100 && test -s docs/more.json && test -s docs/pool.json
 
       - name: Fetch self-hosted fonts
         run: |
