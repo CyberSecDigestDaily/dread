@@ -18,7 +18,7 @@ final class DreadListTests: XCTestCase {
         let web = WebModel()
         web.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
         try await wait("the site to load") {
-            (try? await web.view.evaluateJavaScript("typeof go === 'function' && document.querySelectorAll('.film').length > 0")) as? Bool == true
+            (try? await web.view.evaluateJavaScript("typeof go === 'function' && document.querySelector('.wel, .film') !== null")) as? Bool == true
         }
         return web
     }
