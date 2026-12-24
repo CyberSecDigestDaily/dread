@@ -138,6 +138,7 @@ jobs:
         run: |
           APP=build/Build/Products/Debug-iphonesimulator/DreadList.app
           mkdir -p "$RUNNER_TEMP/shots"
+          cp /tmp/dread-widget-*.png "$RUNNER_TEMP/shots/" || true
           xcrun simctl uninstall "$UDID" uk.co.dreadlist.app || true
           xcrun simctl install "$UDID" "$APP"
           xcrun simctl ui "$UDID" appearance dark

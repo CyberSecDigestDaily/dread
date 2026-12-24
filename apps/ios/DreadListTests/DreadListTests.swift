@@ -1,4 +1,6 @@
+import SwiftUI
 import WebKit
+import WidgetKit
 import XCTest
 @testable import DreadList
 
@@ -47,6 +49,23 @@ final class DreadListTests: XCTestCase {
         XCTAssertNotNil(Tonight.posterData(picks[0]), "the poster is kept for the widget")
         XCTAssertNil(picks[1].poster, "pictures only come from the site")
         XCTAssertEqual(picks[0].link.absoluteString, "dreadlist://film/lake-mungo-2008")
+    }
+
+    /// Draws the widget with a real poster. The pictures end up with the workflow's screenshots.
+    func testTheWidgetDraws() async throws {
+        let (webp, _) = try await URLSession.shared.data(from: URL(string: "https://dreadlist.co.uk/p/tm42679.webp")!)
+        let jpeg = try XCTUnwrap(UIImage(data: webp)?.jpegData(compressionQuality: 0.9), "the site's posters can be read")
+        let pick = Pick(id: "lake-mungo-2008", title: "Lake Mungo", year: 2009, match: 91, place: "Prime Video",
+                        pitch: "Australian mockumentary about a family haunted after their teenage daughter drowns.",
+                        poster: Tonight.keepPoster(jpeg, for: "lake-mungo-2008"))
+        for (name, family, size) in [("small", WidgetFamily.systemSmall, CGSize(width: 158, height: 158)), ("medium", .systemMedium, CGSize(width: 338, height: 158))] {
+            let card = TonightCard(pick: pick, family: family).padding(16).frame(width: size.width, height: size.height)
+                .background(TonightCard.paper).clipShape(RoundedRectangle(cornerRadius: 22))
+            let drawing = ImageRenderer(content: card)
+            drawing.scale = 3
+            let png = try XCTUnwrap(drawing.uiImage?.pngData())
+            try png.write(to: URL(fileURLWithPath: "/tmp/dread-widget-\(name).png"))
+        }
     }
 
     func testAWidgetTapOpensTheFilm() async throws {
