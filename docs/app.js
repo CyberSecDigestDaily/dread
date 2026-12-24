@@ -168,6 +168,8 @@ function normState(s) {
     if (e.w && !n.s) n.w = 1;
     if (e.x && !n.s) n.x = 1;
     if (e.src) n.src = String(e.src);
+    if (n.seen && Array.isArray(e.d)) n.d = e.d.filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).slice(0, 60);  // the diary (diary.js)
+    if (n.seen && typeof e.n === "string") n.n = e.n.slice(0, 1000);
     if (e.f && typeof e.f === "object" && e.f.t) n.f = e.f;
     out.films[id] = n;
   }
@@ -214,6 +216,13 @@ function setEntry(id, entry, label) {
   undo.push({id, prev: state.films[id] ? Object.assign({}, state.films[id]) : null});
   if (undo.length > 30) undo.shift();
   if (entry.s || entry.w || entry.x) entry.f = (state.films[id] && state.films[id].f) || snap(BY.get(id));
+  if (entry.s || entry.seen) {
+    // A new score keeps the diary dates and note, and tonight's film goes straight in the diary.
+    const old = eff(id);
+    if (old.d && !entry.d) entry.d = old.d;
+    if (old.n && !entry.n) entry.n = old.n;
+    if (watchedTonight.delete(id)) entry.d = [...new Set([localDay()].concat(entry.d || []))];
+  }
   state.films[id] = Object.assign({t: nowISO()}, entry);
   if ((entry.s || entry.w || entry.x || entry.seen) && typeof keepBrowsed === "function") keepBrowsed(id);
   saveLocal();
@@ -762,6 +771,7 @@ function filmSheetHTML(f) {
     </div>
     <div class="fs-acts"><span class="wbox">${watchHTML(f, a)}</span><span class="acts">${actsHTML(f)}</span>
       <span class="fs-more">${typeof planBtnHTML === "function" && !done && !f.nh ? planBtnHTML(f) : ""}${typeof shareBtnHTML === "function" ? shareBtnHTML(f) : ""}</span></div>
+    ${diaryHTML(f)}
     ${f.w ? `<p class="fs-pitch">${esc(f.w)}</p>` : ""}
     ${f.d ? `<h4>Synopsis</h4><p>${esc(f.d)}</p>` : !f.w ? `<h4>Synopsis</h4><p class="hint">No synopsis saved for this one.</p>` : ""}
     ${noInfo() ? "" : `<h4>Where to watch ${esc(inPlace())}</h4><ul class="offers">${offers.join("")}</ul>${newestNoteHTML(f, a)}`}
@@ -771,7 +781,7 @@ function filmSheetHTML(f) {
     <h4>Tags</h4><div class="tagrow">${tags || '<span class="hint">None yet</span>'}</div>
     ${sims ? `<h4>Similar films</h4><div class="simrow">${sims}</div>` : ""}
     ${meta.length ? `<h4>Details</h4><dl>${meta.join("")}</dl>` : ""}
-    ${typeof listPickHTML === "function" ? listPickHTML(f) : ""}
+    ${myListsHTML(f)}${typeof listPickHTML === "function" ? listPickHTML(f) : ""}
     <h4>Links</h4><div class="links">${links.join("")}</div>`;
 }
 function openFilm(id) {
@@ -789,6 +799,7 @@ function renderFilmSheet() {
   const box = $("fdBody"), f = ui.film && BY.get(ui.film);
   if (!box || !f) return;
   const act = document.activeElement, inside = act && box.contains(act);
+  if (inside && act.id === "dyNote" && box.dataset.id === f.id) return;  // someone's part-way through a note
   const sel = inside && act.dataset && act.dataset.act ? `[data-act="${CSS.escape(act.dataset.act)}"]${act.dataset.rate ? `[data-rate="${CSS.escape(act.dataset.rate)}"]` : ""}` : null;
   const top = box.scrollTop;
   box.dataset.id = f.id;
@@ -1070,7 +1081,7 @@ function renderRated(keepHead) {
     for (let s = 1; s <= 10; s++) {
       cols.push(`<button type="button" class="col ${scoreClass(s)}" data-act="rf" data-v="${s}" aria-pressed="${ui.rf === String(s)}" title="${s} · ${esc(SCORE_WORD[s])}: ${counts[s]} film${counts[s] === 1 ? "" : "s"}"${counts[s] ? "" : " disabled"}><em>${counts[s] || ""}</em><i data-h="${(counts[s] / max).toFixed(3)}"></i><span>${s}</span></button>`);
     }
-    $("ratedHead").innerHTML = `<div class="sq">${SEARCH_ICON}<input type="search" id="rq" placeholder="Search your ratings" value="${esc(ui.rq)}" aria-label="Search your ratings" autocomplete="off" spellcheck="false" enterkeyhint="search"></div>
+    $("ratedHead").innerHTML = subnav("rated") + `<div class="sq">${SEARCH_ICON}<input type="search" id="rq" placeholder="Search your ratings" value="${esc(ui.rq)}" aria-label="Search your ratings" autocomplete="off" spellcheck="false" enterkeyhint="search"></div>
       <div class="hist" role="group" aria-label="Filter by score"><button type="button" class="all" data-act="rf" data-v="all" aria-pressed="${ui.rf === "all"}">All<span>${all.length}</span></button>${cols.join("")}${unrated ? `<button type="button" class="all" data-act="rf" data-v="unrated" aria-pressed="${ui.rf === "unrated"}">Unrated<span>${unrated}</span></button>` : ""}</div>
       <div class="pills">${pillSelect("rsort", "Sort", RSORT_OPTS, ui.rsort, "recent")}</div>
       <p class="count" id="rcount"></p>`;
@@ -1193,7 +1204,8 @@ function renderView(opts) {
   if (opts && opts.keepBar && !opts.placed) { keepPlace(() => renderView(Object.assign({}, opts, {placed: 1}))); return; }
   const v = ui.view, keep = !!(opts && opts.keepBar);
   document.querySelectorAll(".view").forEach(s => { s.hidden = s.id !== "view-" + v; });
-  document.querySelectorAll(".tabs a").forEach(a => a.setAttribute("aria-current", a.dataset.view === v ? "page" : "false"));
+  const tab = {diary: "rated", mylists: "rated", rewind: "rated"}[v] || v;
+  document.querySelectorAll(".tabs a").forEach(a => a.setAttribute("aria-current", a.dataset.view === tab ? "page" : "false"));
   document.body.dataset.view = v;
   // The bar lives in whichever of For you and the Watchlist is showing, so its ids stay unique.
   if (v !== "for") $("barFor").innerHTML = "";
@@ -1206,6 +1218,9 @@ function renderView(opts) {
   else if (v === "together") renderTogether(keep);
   else if (v === "profile") renderProfile(keep);
   else if (v === "plan") renderPlan();
+  else if (v === "diary") renderDiary();
+  else if (v === "mylists") renderMyLists();
+  else if (v === "rewind") renderRewind();
   else if (v === "welcome" && typeof renderWelcome === "function") renderWelcome();
   else renderTaste();
   if (opts && opts.keepScroll !== false) window.scrollTo(0, y);
@@ -1218,12 +1233,16 @@ function route() {
   routedPath = location.pathname;
   const pm = /^\/u\/([A-Za-z0-9_-]{1,40})\/?$/.exec(location.pathname);
   const h = (location.hash || (typeof firstVisit === "function" && firstVisit() ? "#welcome" : "#for")).slice(1);
-  let next = "for", film = null, tag = null;
+  let next = "for", film = null, tag = null, report = null;
   if (pm) { next = "profile"; ui.profileName = pm[1].toLowerCase(); }
   else if (/^together(\/[A-Za-z0-9_-]{16})?$/.test(h)) { next = "together"; ui.listId = h.split("/")[1] || null; }
   else if (/^film=[a-z0-9][a-z0-9-]{0,79}$/.test(h)) { film = h.slice(5); history.replaceState(null, "", location.pathname + "#for"); }
   else if (/^tag=[a-z-]{2,24}$/.test(h) && TAGS[h.slice(4)]) { tag = "t:" + h.slice(4); history.replaceState(null, "", location.pathname + "#for"); }
-  else if (["for", "browse", "want", "rated", "taste", "welcome", "plan"].includes(h)) next = h;
+  else if (/^mylists([/=][A-Za-z0-9_-]{12})?$/.test(h)) next = "mylists";
+  else if (/^report=(list|profile)\.[A-Za-z0-9_-]{3,20}$/.test(h)) { report = h.slice(7).split("."); history.replaceState(null, "", location.pathname + "#for"); }
+  else if (["for", "browse", "want", "rated", "taste", "welcome", "plan", "diary", "rewind"].includes(h)) next = h;
+  ui.myList = h[7] === "/" ? h.slice(8) : null;      // one of yours: #mylists/<id>
+  ui.theirs = h[7] === "=" && next === "mylists" ? h.slice(8) : null;  // someone else's public one: #mylists=<id>
   if (next !== ui.view) { ui.q = ""; ui.loose = false; }
   ui.view = next;
   ui.focus = null;
@@ -1232,6 +1251,7 @@ function route() {
   refresh({keepScroll: false});
   window.scrollTo(0, 0);
   // A shared link to one film (/#film=<id>) opens its details over For you.
+  if (report) openReport(report[0], report[1]);
   const known = () => BY.has(film) || ALIAS.has(film);
   if (film && known()) openFilm(film);
   else if (film) loadMore().then(() => { if (known()) openFilm(film); else toast("That film isn’t in the Dread List any more."); });
@@ -1255,7 +1275,11 @@ function act(id, what, extra) {
   else if (what === "rate") {
     const s = clamp(Math.round(Number(extra)) || 0, 1, 10);
     ui.rating.delete(id);
+    const planned = plannedOn(id) === localDay(), first = !isDone(e);
+    if (planned && first) watchedTonight.add(id);
+    const dated = watchedTonight.has(id) || (e.d || []).length;
     setEntry(id, {s, r: tierOf(s), seen: 1}, `${f.t}: ${s}/10, ${SCORE_WORD[s]}`);
+    if (first && !dated && $("xDlg").dataset.kind !== "onboard") toast($("toastText").textContent, true, ["Watched today", () => { logDay(id, localDay()); toast("In your diary for today"); }]);
     tellApp({type: "buzz"});
   }
   else if (what === "clear") setEntry(id, {}, `Removed your rating for ${f.t}`);
@@ -1271,10 +1295,15 @@ function undoLast() {
 }
 let toastTimer = null;
 /* The toast is a popover, so it shows above an open sheet too (sheets sit in the browser's top layer). */
-function toast(text, canUndo) {
+/* act: one thing worth doing next, as [label, what it does]. */
+let toastAct = null;
+function toast(text, canUndo, act) {
   const t = $("toast");
   $("toastText").textContent = text;
   $("toastUndo").hidden = !canUndo;
+  toastAct = act || null;
+  $("toastDo").hidden = !act;
+  if (act) $("toastDo").textContent = act[0];
   t.hidden = false;
   if (t.showPopover) { try { if (t.matches(":popover-open")) t.hidePopover(); t.showPopover(); } catch (e) { /* not supported */ } }
   clearTimeout(toastTimer);
@@ -1447,6 +1476,7 @@ function wire() {
   }
   $("closeFilm").addEventListener("click", () => hideDlg($("filmDlg")));
   $("toastUndo").addEventListener("click", undoLast);
+  $("toastDo").addEventListener("click", () => { const a = toastAct; $("toast").hidden = true; if (a) a[1](); });
   const setTop = () => document.documentElement.style.setProperty("--top-h", document.querySelector(".top").offsetHeight + "px");
   window.addEventListener("resize", setTop);
   setTop();
@@ -1615,6 +1645,7 @@ async function boot() {
   $("boot").remove();
   showSource();
   await afterBoot();
+  loadMyLists();
   route();
   startSync();
   // Works offline from the second visit. Private windows and some hardened browsers don't allow it, which is fine.

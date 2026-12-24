@@ -62,13 +62,13 @@ export async function me(env, request, ctx) {
   const s = await getSession(env, request, ctx);
   if (!s) return json({user: null});
   const [u, keys, codes] = await env.DB.batch([
-    env.DB.prepare("SELECT id, handle, created_at, public FROM users WHERE id = ?").bind(s.user_id),
+    env.DB.prepare("SELECT id, handle, created_at, public, hidden, mod FROM users WHERE id = ?").bind(s.user_id),
     env.DB.prepare("SELECT COUNT(*) AS n FROM credentials WHERE user_id = ?").bind(s.user_id),
     env.DB.prepare("SELECT COUNT(*) AS n FROM recovery_codes WHERE user_id = ? AND used_at IS NULL").bind(s.user_id)
   ]);
   const user = u.results[0];
   if (!user) return json({user: null});
-  return json({user: {id: user.id, handle: user.handle, created: user.created_at, public: !!user.public,
+  return json({user: {id: user.id, handle: user.handle, created: user.created_at, public: !!user.public, hidden: !!user.hidden, mod: !!user.mod,
     passkeys: keys.results[0].n, recoveryLeft: codes.results[0].n},
     session: {method: s.method, fresh: now() - s.authed_at <= 15 * 60}});
 }

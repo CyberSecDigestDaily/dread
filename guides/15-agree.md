@@ -30,4 +30,4 @@ Whoever’s turn it is picks. The other gets one veto, and then has to accept th
 
 ## Or let us argue about it
 
-Make a [shared list](/#together) and invite the other person. It learns both your tastes, throws out anything either of you has seen or passed on, and ranks what’s left. The score leans towards whoever’s less keen, so the film at the top is one you’ll both sit through happily.
+Make a [shared list](/#together) and invite the other person. It learns both your tastes, throws out anything either of you has seen or passed on, and ranks what’s left. The score leans towards whoever’s less keen, so the film at the top is one you’ll both sit through happily. You can vote on it too, and if you still can’t choose, press the button and it’ll pick.

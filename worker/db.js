@@ -3,7 +3,7 @@
 
 import {randomToken, hmacHex, now, HttpError} from "./util.js";
 
-const SCHEMA_VERSION = "2";
+const SCHEMA_VERSION = "3";
 
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)`,
@@ -114,8 +114,77 @@ const SCHEMA = [
      first_at INTEGER NOT NULL,
      last_at INTEGER NOT NULL
    )`,
-  `CREATE INDEX IF NOT EXISTS added_last ON added(last_at)`
+  `CREATE INDEX IF NOT EXISTS added_last ON added(last_at)`,
+  // v3: personal lists, votes on shared lists, reports and blocks, and alerts sent to a browser or phone.
+  `CREATE TABLE IF NOT EXISTS mylists (
+     id TEXT PRIMARY KEY,
+     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     name TEXT NOT NULL,
+     note TEXT,
+     ranked INTEGER NOT NULL DEFAULT 1,
+     public INTEGER NOT NULL DEFAULT 0,
+     hidden INTEGER NOT NULL DEFAULT 0,
+     films TEXT NOT NULL,
+     n INTEGER NOT NULL DEFAULT 0,
+     t TEXT NOT NULL,
+     created_at INTEGER NOT NULL
+   )`,
+  `CREATE INDEX IF NOT EXISTS mylists_user ON mylists(user_id)`,
+  `CREATE TABLE IF NOT EXISTS list_votes (
+     list_id TEXT NOT NULL,
+     film_id TEXT NOT NULL,
+     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     at INTEGER NOT NULL,
+     PRIMARY KEY (list_id, film_id, user_id),
+     FOREIGN KEY (list_id, film_id) REFERENCES list_items(list_id, film_id) ON DELETE CASCADE
+   ) WITHOUT ROWID`,
+  `CREATE TABLE IF NOT EXISTS reports (
+     id INTEGER PRIMARY KEY,
+     kind TEXT NOT NULL,
+     target TEXT NOT NULL,
+     reporter TEXT NOT NULL,
+     signed_in INTEGER NOT NULL DEFAULT 0,
+     reason TEXT NOT NULL,
+     at INTEGER NOT NULL,
+     done_at INTEGER,
+     UNIQUE (kind, target, reporter)
+   )`,
+  `CREATE TABLE IF NOT EXISTS blocks (
+     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     blocked_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     at INTEGER NOT NULL,
+     PRIMARY KEY (user_id, blocked_id)
+   ) WITHOUT ROWID`,
+  `CREATE TABLE IF NOT EXISTS push (
+     id TEXT PRIMARY KEY,
+     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     endpoint TEXT NOT NULL UNIQUE,
+     p256dh TEXT NOT NULL,
+     auth TEXT NOT NULL,
+     tz TEXT NOT NULL,
+     device TEXT,
+     created_at INTEGER NOT NULL,
+     fails INTEGER NOT NULL DEFAULT 0
+   )`,
+  `CREATE INDEX IF NOT EXISTS push_user ON push(user_id)`
 ];
+/* Columns added to tables that already exist: [table, column, definition, anything to do once it's there]. SQLite can't add one "if not exists". */
+const COLUMNS = [
+  ["entries", "xt", "TEXT"],                          // v3: diary dates and a private note
+  ["users", "hidden", "INTEGER NOT NULL DEFAULT 0"],  // v3: public page taken down until someone has looked at it
+  ["users", "alerts", "TEXT"],                        // v3: which alerts you want, and what you've been told already
+  ["users", "mod", "INTEGER NOT NULL DEFAULT 0", "UPDATE users SET mod = 1 WHERE id = (SELECT id FROM users ORDER BY created_at LIMIT 1)"]
+                                                      // v3: may settle reports. The site's first account is its owner's.
+];
+async function addColumns(env) {
+  for (const [table, column, def, then] of COLUMNS) {
+    const has = await env.DB.prepare("SELECT 1 AS yes FROM pragma_table_info(?) WHERE name = ?").bind(table, column).first();
+    if (has) continue;
+    // Two copies of the Worker may get here at once: the second one's "duplicate column" is fine.
+    try { await env.DB.batch([env.DB.prepare(`ALTER TABLE ${table} ADD COLUMN ${column} ${def}`)].concat(then ? [env.DB.prepare(then)] : [])); }
+    catch (e) { if (!/duplicate column/i.test(String(e && e.message))) throw e; }
+  }
+}
 
 let ready = null, pepperValue = null;
 
@@ -129,9 +198,10 @@ export function ensureSchema(env) {
       if (get("schema") !== SCHEMA_VERSION || !get("pepper")) {
         await env.DB.batch([
           ...SCHEMA.map(s => env.DB.prepare(s)),
-          env.DB.prepare("INSERT OR IGNORE INTO meta (k, v) VALUES ('pepper', ?)").bind(randomToken(32)),
-          env.DB.prepare("INSERT INTO meta (k, v) VALUES ('schema', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(SCHEMA_VERSION)
+          env.DB.prepare("INSERT OR IGNORE INTO meta (k, v) VALUES ('pepper', ?)").bind(randomToken(32))
         ]);
+        await addColumns(env);
+        await env.DB.prepare("INSERT INTO meta (k, v) VALUES ('schema', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(SCHEMA_VERSION).run();
         rows = (await env.DB.prepare("SELECT k, v FROM meta WHERE k IN ('schema', 'pepper')").all()).results || [];
       }
       pepperValue = get("pepper") || (rows.find(r => r.k === "pepper") || {}).v;
@@ -169,6 +239,7 @@ export async function cleanup(env) {
     env.DB.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(t),
     env.DB.prepare("DELETE FROM challenges WHERE expires_at <= ?").bind(t),
     env.DB.prepare("DELETE FROM link_codes WHERE expires_at <= ?").bind(t),
-    env.DB.prepare("DELETE FROM rl WHERE reset <= ?").bind(t)
+    env.DB.prepare("DELETE FROM rl WHERE reset <= ?").bind(t),
+    env.DB.prepare("DELETE FROM reports WHERE done_at <= ?").bind(t - 90 * 86400)
   ]);
 }

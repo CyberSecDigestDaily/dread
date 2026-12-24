@@ -1,10 +1,11 @@
 "use strict";
 /* Together: shared lists ranked for everyone on them, and public profiles at /u/<name>. Each member's taste model is
    learned the same way as yours (learnFrom in app.js) from the ratings, wants and passes they share with the list; a
-   film's group score blends the average and the least-keen member, so picks suit everyone rather than one person.
+   film's group score blends the average and the least-keen member, so picks suit everyone rather than one person. Members
+   vote on what's on the list; votes come first, then the group score.
    Invites are links (#join=<list>.<invite>); a Home Screen app has no address bar, so they can be pasted in too. */
 
-const tg = {lists: null, listsLoading: false, detail: null, detailId: null, detailErr: null, loading: null, models: null,
+const tg = {pick: null, board: null, lists: null, listsLoading: false, detail: null, detailId: null, detailErr: null, loading: null, models: null,
   profile: null, profileName: null, profileErr: null, pf: "top", inviteOpen: false, loadedAt: 0};
 
 function invalidateLists() { tg.lists = null; tg.detail = null; tg.detailId = null; tg.models = null; }
@@ -77,11 +78,34 @@ function tgRowHTML(f, g, mm, kind) {
   }).join("");
   const flags = (f.fl || []).map(x => `<span class="f">${esc(FLAGS[x] || x)}</span>`).join("");
   let acts;
-  if (kind === "item") acts = `<button type="button" class="act" data-tg="watched" title="Mark as watched together">Watched it</button><button type="button" class="act quiet" data-tg="remove">Remove</button>`;
+  if (kind === "item") {
+    const vs = votesOf(f.id), mine = acct.user && vs.includes(acct.user.handle);
+    acts = `<button type="button" class="act vote" data-tg="vote" aria-pressed="${!!mine}" title="${vs.length ? "Voted for by " + esc(andList(vs.map(v => acct.user && v === acct.user.handle ? "you" : "@" + v))) : "Vote for this one"}">▲ ${vs.length || "Vote"}</button><button type="button" class="act" data-tg="watched" title="Mark as watched together">Watched it</button><button type="button" class="act quiet" data-tg="remove">Remove</button>`;
+  }
   else if (kind === "pick") acts = `<button type="button" class="act" data-tg="add">Add to list</button>`;
   const left = kind === "done" && e.s ? `<div class="m sc ${scoreClass(e.s)}" title="Your rating"><b>${e.s}</b><small>/10</small></div>`
     : `<div class="m" title="Match for everyone on the list"><b class="${matchClass(g.m)}">${g.m}</b><small>%</small></div>`;
   return rowHTML(f, {left, acts, line: per + flags});
+}
+
+const votesOf = id => { const i = tg.detail && tg.detail.items.find(x => x.id === id); return (i && i.votes) || []; };
+/* Can't decide? One film from the list at random, likelier the more votes it has and the better it suits everyone. */
+function pickForUs(items) {
+  const best = Math.max(...items.map(([, g]) => g.J)), pool = items.filter(([f]) => items.length < 3 || f.id !== tg.pick);
+  const w = pool.map(([f, g]) => (1 + 2 * votesOf(f.id).length) * Math.exp(g.J - best) * (noInfo() || avail(f).tonight ? 1 : 0.15));
+  let r = Math.random() * w.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < pool.length; i++) { r -= w[i]; if (r <= 0) return pool[i][0].id; }
+  return pool[pool.length - 1][0].id;
+}
+const boardHTML = (rows, year) => `<ol class="board" aria-label="Films logged in ${year}">${rows.map(r => `<li><span>${r.link ? `<a href="/u/${esc(r.handle)}">@${esc(r.handle)}</a>` : r.you ? "You" : "@" + esc(r.handle)}</span><b>${plural(r.n, "film")}</b></li>`).join("")}</ol>`;
+/* This year's standings among people with a public page. Quiet until there are enough of them to be worth reading. */
+function standingsHTML() {
+  if (!tg.board) {
+    if (!tg.boardLoading) { tg.boardLoading = true; api("GET", "/api/standings").then(r => { tg.board = r; }).catch(() => { tg.board = {people: []}; }).finally(() => { tg.boardLoading = false; if (ui.view === "together" && !ui.listId) rerender(); }); }
+    return "";
+  }
+  const p = tg.board.people;
+  return p.length < 3 ? "" : `<section class="tg-board"><h2>${tg.board.year} standings</h2><p class="sub">Films in people’s diaries this year, among those with a public page.</p>${boardHTML(p.slice(0, 20).map(x => Object.assign({link: 1}, x)), tg.board.year)}</section>`;
 }
 
 /* ---------- Views ---------- */
@@ -112,8 +136,9 @@ function renderTogether() {
       <form id="fNewList" class="row newlist" novalidate><label for="nlName">New shared list</label><input id="nlName" type="text" maxlength="60" placeholder="e.g. Friday frights" required><button type="submit" class="btn">Create</button></form>
       ${JOIN_FORM}
     </div>
+    ${standingsHTML()}
     <div class="btns left"><button type="button" class="act quiet" data-tg="reload">Refresh</button></div>
-    <p class="hint">Joining a list shares your ratings, watchlist and passes with the other people on it, so it can rank films for everyone. Leave any time.</p>`;
+    <p class="hint">Joining a list shares your ratings, watchlist, passes and yearly film count with the other people on it, so it can rank films for everyone. Leave any time.</p>`;
 }
 
 function inviteURL(d) { return `${location.origin}/#join=${d.list.id}.${d.list.invite}`; }
@@ -133,7 +158,9 @@ function renderListDetail(box) {
   const d = tg.detail, mm = memberModels(d);
   const onList = new Map(d.items.map(i => [i.id, i]));
   const items = d.items.filter(i => !i.watched).map(i => filmFor(i.id, i.f)).filter(Boolean)
-    .map(f => [f, groupScore(f, mm)]).sort((x, y) => y[1].J - x[1].J);
+    .map(f => [f, groupScore(f, mm)]).sort((x, y) => votesOf(y[0].id).length - votesOf(x[0].id).length || y[1].J - x[1].J);
+  const picked = tg.pick && items.find(([f]) => f.id === tg.pick);
+  const year = new Date().getFullYear(), board = d.members.filter(m => m.year).sort((a, b) => b.year - a.year);
   const watched = d.items.filter(i => i.watched).sort((x, y) => y.watched - x.watched).map(i => filmFor(i.id, i.f)).filter(Boolean);
   const cands = FILMS.filter(f => !f.gone && !onList.has(f.id) && passes(f, {basic: true}) && !hiddenFor(mm, f) && !mm.some(m => doneBy(m, f.id)))
     .map(f => [f, groupScore(f, mm)]).sort((x, y) => y[1].J - x[1].J);
@@ -157,13 +184,15 @@ function renderListDetail(box) {
         <div class="tbody"><p class="tt"><span class="big">${tonight[1].m}%</span> <button type="button" data-act="open" aria-haspopup="dialog">${esc(tonight[0].t)}</button> <span class="yr">${esc(tonight[0].y || "")}</span></p>
         <div class="meta">${watchHTML(tonight[0], avail(tonight[0]))}${factsHTML(tonight[0])}</div><p class="tp">${esc(tonight[0].w || tonight[0].d || "")}</p>
         <div class="acts"><button type="button" class="act" data-tg="add">Add to list</button></div></div></div></div>` : ""}
-    <div class="sect"><h2>On the list</h2><span>${items.length ? plural(items.length, "film") + ", best for the group first" : "Empty"}</span></div>
+    <div class="sect"><h2>On the list</h2><span>${items.length ? `${plural(items.length, "film")}, ${items.some(([f]) => votesOf(f.id).length) ? "most votes first" : "best for the group first"}` : "Empty"}</span></div>
+    ${items.length > 1 ? `<div class="tg-pick">${picked ? `<p><i class="rec" aria-hidden="true"></i>Tonight it’s <button type="button" class="linkish" data-act="openid" data-id2="${esc(picked[0].id)}">${esc(picked[0].t)}</button>. No arguing.</p>` : ""}<button type="button" class="btn ghost" data-tg="pickone">${picked ? "Pick again" : "Can’t decide? Pick one for us"}</button></div>` : ""}
     <div class="list">${items.length ? items.map(([f, g]) => tgRowHTML(f, g, mm, "item")).join("") : `<p class="empty">Nothing on the list yet. Add films from the picks below, or from any film’s details.</p>`}</div>
     <div class="sect"><h2>Picks for ${d.members.length > 1 ? "all of you" : "you"}</h2><span>Nobody on the list has seen or passed these</span></div>
     <div class="list">${picks.length ? picks.map(([f, g]) => tgRowHTML(f, g, mm, "pick")).join("") : `<p class="empty">No picks match everyone’s filters.</p>`}</div>
     ${watched.length ? `<details class="tg-done"><summary>Watched together <span>${watched.length}</span></summary><div class="list">${watched.map(f => tgRowHTML(f, groupScore(f, mm), mm, "done")).join("")}</div></details>` : ""}
+    ${board.length > 1 ? `<section class="tg-board"><h2>${year} so far</h2><p class="sub">Films in each person’s diary this year.</p>${boardHTML(board.map(m => ({handle: m.handle, you: m.you, n: m.year})), year)}</section>` : ""}
     <div class="btns left tg-foot"><button type="button" class="btn ghost" data-tg="leave">Leave this list</button>${owner ? `<button type="button" class="btn ghost danger" data-tg="delete">Delete this list</button>` : ""}</div>
-    <p class="hint">Everyone on this list can see each other’s ratings, watchlists and passes. Group match blends the average with the least keen person, so picks suit everyone.</p>`;
+    <p class="hint">Everyone on this list can see each other’s ratings, watchlists, passes, votes and how many films they’ve logged this year. Group match blends the average with the least keen person, so picks suit everyone.</p>`;
   if (tg.inviteOpen && d.list.invite) drawInviteQR(d);
 }
 async function drawInviteQR(d) {
@@ -217,11 +246,13 @@ function renderProfile() {
   const seg = (v, l, n) => `<button type="button" data-tg="pf" data-v="${v}" aria-pressed="${tg.pf === v}">${l} <span>${n}</span></button>`;
   box.innerHTML = `<div class="tg-intro prof"><h2>@${esc(p.handle)}’s Dread List</h2>
       <p class="sub">${mine ? "This is your public page. Change it in Settings, under Account." : `Rating horror since ${esc(new Date(p.since + "-01T12:00:00Z").toLocaleDateString("en-GB", {month: "long", year: "numeric"}))}. Add anything here to your own list.`}</p>
-      <div class="btns left"><button type="button" class="btn ghost" data-tg="share-profile">Share this list</button></div></div>
+      <div class="btns left"><button type="button" class="btn ghost" data-tg="share-profile">Share this page</button></div>
+      ${(p.lists || []).length ? `<h3>${mine ? "Your public lists" : "Their lists"}</h3><ul class="tg-lists">${p.lists.map(l => `<li><a href="/#mylists=${esc(l.id)}"><b>${esc(l.name)}</b><span>${plural(l.n, "film")}</span></a></li>`).join("")}</ul>` : ""}</div>
     <div class="stats"><div><b>${rated.length}</b><span>rated</span></div><div><b>${avg}</b><span>average score</span></div><div><b>${wants.length}</b><span>on the watchlist</span></div>
       ${agree !== null && !mine ? `<div><b>${agree}%</b><span>agreement with you, ${both.length} films</span></div>` : ""}</div>
     <div class="rated-head"><span class="seg" role="group" aria-label="Show">${seg("top", mine ? "Your 8+" : "Their 8+ you haven’t seen", mine ? rated.filter(([, v]) => v[0] >= 8).length : rated.filter(([, v]) => v[0] >= 8).filter(unseen).length)}${seg("all", "All ratings", rated.length)}${seg("want", "Watchlist", wants.length)}</span></div>
-    <div class="list">${list.length ? list.map(([f]) => rowHTML(f)).join("") : `<p class="empty">${tg.pf === "top" ? "Nothing here you haven’t seen already." : "Nothing here yet."}</p>`}</div>`;
+    <div class="list">${list.length ? list.map(([f]) => rowHTML(f)).join("") : `<p class="empty">${tg.pf === "top" ? "Nothing here you haven’t seen already." : "Nothing here yet."}</p>`}</div>
+    ${mine ? "" : `<p class="hint"><button type="button" class="linkish" data-report="profile" data-target="${esc(p.handle)}">Report this page</button>${acct.user ? ` · <button type="button" class="linkish" data-block="on" data-who="${esc(p.handle)}">Block @${esc(p.handle)}</button>` : ""}</p>`}`;
 }
 
 /* ---------- Events ---------- */
@@ -245,11 +276,18 @@ async function tgAction(b) {
   }
   if (!d) return;
   const base = `/api/lists/${encodeURIComponent(d.list.id)}`;
-  if (a === "add") {
+  if (a === "vote") {
+    const it = d.items.find(i => i.id === filmId), on = !votesOf(filmId).includes(acct.user.handle);
+    const r = await api("PUT", `${base}/items/${encodeURIComponent(filmId)}/vote`, {on});
+    if (it) it.votes = r.votes;
+  } else if (a === "pickone") {
+    const mm = memberModels(d);
+    tg.pick = pickForUs(d.items.filter(i => !i.watched).map(i => filmFor(i.id, i.f)).filter(Boolean).map(f => [f, groupScore(f, mm)]));
+  } else if (a === "add") {
     const f = BY.get(filmId);
     await api("PUT", `${base}/items/${encodeURIComponent(filmId)}`, {f: snap(f)});
     const ex = d.items.find(i => i.id === filmId);
-    if (ex) ex.watched = null; else d.items.unshift({id: filmId, addedBy: acct.user.handle, added: Date.now() / 1000, watched: null, f: snap(f)});
+    if (ex) ex.watched = null; else d.items.unshift({id: filmId, addedBy: acct.user.handle, added: Date.now() / 1000, watched: null, votes: [], f: snap(f)});
     toast(`Added ${f.t}`);
   } else if (a === "remove") {
     await api("DELETE", `${base}/items/${encodeURIComponent(filmId)}`);
@@ -259,6 +297,9 @@ async function tgAction(b) {
     const it = d.items.find(i => i.id === filmId);
     if (it) it.watched = Date.now() / 1000;
     const f = BY.get(filmId);
+    if (it) it.votes = [];
+    if (f) watchedTonight.add(f.id);
+    if (f && isDone(eff(f.id))) logDay(f.id, localDay());
     if (f && !isDone(eff(f.id))) ui.rating.add(f.id);
     toast(`Watched together. Rate ${f ? f.t : "it"} under Watched together.`);
   } else if (a === "invite") {
