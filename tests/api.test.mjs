@@ -98,7 +98,7 @@ const uniq = Math.random().toString(36).slice(2, 7);
     "BAD ID": {t: t0, s: 5},
     "tm1003": {t: "not a date", s: 5},
     "tm1004": {t: iso(86400 * 30), s: 4}
-  }, cfg: {svc: {nf: 1, pv: 1, hbo: 1, hbos: 1, evil: 1}, free: 1, hide: {spiders: 1}, theme: "dark", share: 1, en: 0,
+  }, cfg: {svc: {nf: 1, pv: 1, hbo: 1, hbos: 1, hulu: 1, "ev<il>": 1, off: 0}, cc: "US", free: 1, hide: {spiders: 1}, theme: "dark", share: 1, en: 0,
     plan: [["2026-10-31", "tm2001"], ["31/10/2026", "tm2001"], ["2026-11-01", "../etc"], "junk", ["2026-11-02", "lake-mungo-2008", "extra"]], t: t0}});
   ok(r.status === 200 && r.data.rev >= 1, "push returns a revision", r.data);
   const films = r.data.films;
@@ -107,7 +107,7 @@ const uniq = Math.random().toString(36).slice(2, 7);
   ok(films.tm1001 && films.tm1001.w === 1 && films.tm1002 && films.tm1002.x === 1, "want and pass stored");
   ok(!films["BAD ID"] && !films.tm1003, "bad ids and timestamps are dropped");
   ok(films.tm1004 && Date.parse(films.tm1004.t) <= Date.now() + 5000, "future timestamps are pulled back to now");
-  ok(r.data.cfg && r.data.cfg.svc.nf === 1 && r.data.cfg.svc.hbo === 1 && r.data.cfg.svc.hbos === 1 && !r.data.cfg.svc.evil && r.data.cfg.hide.spiders === 1 && r.data.cfg.theme === "dark", "settings stored and cleaned (HBO Max Standard kept)", r.data.cfg);
+  ok(r.data.cfg && r.data.cfg.svc.nf === 1 && r.data.cfg.svc.hbo === 1 && r.data.cfg.svc.hbos === 1 && r.data.cfg.svc.hulu === 1 && Object.keys(r.data.cfg.svc).length === 5 && r.data.cfg.cc === "US" && r.data.cfg.hide.spiders === 1 && r.data.cfg.theme === "dark", "settings stored and cleaned, with services and a country from anywhere", r.data.cfg);
   ok(JSON.stringify(r.data.cfg.plan) === JSON.stringify([["2026-10-31", "tm2001"], ["2026-11-02", "lake-mungo-2008"]]), "planned nights sync, with anything malformed dropped", r.data.cfg.plan);
   const rev1 = r.data.rev;
   r = await don.post("/api/state", {since: rev1, films: {"lake-mungo-2008": {t: iso(-3600), s: 2}}});
@@ -369,6 +369,26 @@ const uniq = Math.random().toString(36).slice(2, 7);
   section("Page");
   const page = await fetch(BASE + "/u/" + H.pho);
   ok(page.status === 200 && /Content-Security-Policy/i.test([...page.headers.keys()].join(" ")) && (await page.text()).includes("<title>"), "profile URLs serve the app with a CSP");
+
+  section("Every country");
+  {
+    const from = (path, cc) => fetch(BASE + path, {headers: {"X-Test-Country": cc, Accept: "text/html"}});
+    const home = await from("/", "US"), page = await home.text();
+    ok(/<html[^>]* data-cc="US"/.test(page) && home.headers.get("etag") === null && /private/.test(home.headers.get("cache-control")), "the page says which country you're in, and isn't kept for the next one");
+    ok(/data-cc="DE"/.test(await (await from("/u/someone", "DE")).text()), "so do profile pages");
+    ok(!/data-cc/.test(await (await from("/", "T1")).text()), "nothing is claimed for Tor or an unknown country");
+    const live = async cc => (await (await from("/film/lake-mungo-2008", cc)).text()).replace(/^[\s\S]*<div id="live"/, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    const gb = await live("GB"), us = await live("US"), jp = await live("JP");
+    ok(/Where to watch in the UK Stream Shudder, NOW Cinema Free Tubi/.test(gb), "a film page leads with the visitor's country", gb.slice(0, 300));
+    ok(/Where to watch in the US Stream Shudder, AMC\+ Free The Roku Channel, Tubi Rent or buy Fandango at Home, Apple TV/.test(us), "with that country's services by the names people know", us.slice(0, 400));
+    ok(/Elsewhere UK Shudder, NOW Cinema; free on Tubi/.test(us) && !/Elsewhere US/.test(us), "and says where else it is", us.slice(0, 500));
+    ok(/isn’t streaming or for rent in Japan/.test(jp) && /Elsewhere US Shudder/.test(jp), "or that it isn't on there, but is elsewhere", jp.slice(0, 300));
+    const us501 = (await (await fetch(BASE + "/api/find/42679?cc=US")).json()).film, gb501 = (await (await fetch(BASE + "/api/find/42679?cc=GB")).json()).film;
+    ok(JSON.stringify(us501.o) === JSON.stringify([["sh", "", null], ["amc", "", null], ["free:The Roku Channel", "", null], ["free:Tubi", "", null]]), "a film added from TMDB comes with the services of your country", us501.o);
+    ok(gb501.o.some(o => o[0] === "nowc") && !gb501.o.some(o => o[0] === "amc"), "and the UK's keep their own names", gb501.o);
+    const bs = await (await fetch(BASE + "/api/browse?cc=US&mine=hulu,sh,evil<x")).json();
+    ok(Array.isArray(bs.results), "browsing by service works for any country", bs);
+  }
 
   section("The nightly rebuild's way to TMDB");
   {

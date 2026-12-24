@@ -24,3 +24,10 @@ apps/android/local.properties
 *.p8
 *.p12
 *.mobileprovision
+# Streaming info for other countries (world.py), rebuilt nightly and kept in the workflow's cache.
+cache/
+docs/where/
+docs/pool.json
+docs/more.json
+docs/lines.json
+docs/links.json

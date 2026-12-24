@@ -10,6 +10,7 @@ import {HttpError, now} from "./util.js";
 import {json, readJSON} from "./http.js";
 import {limitIP} from "./db.js";
 import {cleanSnap} from "./validate.js";
+import {countryOf, isCC, offersIn, serviceOf} from "./places.js";
 
 const API = "https://api.themoviedb.org/3";
 const IMG = "https://image.tmdb.org/t/p/";
@@ -48,12 +49,15 @@ function short(text, limit) {
   return t.slice(0, limit).replace(/\s+\S*$/, "").replace(/[,;:]$/, "") + "…";
 }
 
+/* Which country's services to answer for: the page says (?cc=), else wherever the request came from. */
+const placeOf = (env, request, url) => { const cc = url.searchParams.get("cc"); return isCC(cc) ? cc : countryOf(env, request) || "GB"; };
+
 /* ---- Search ---- */
 export async function findSearch(env, request, url) {
   await limitIP(env, request, "find", 60, 600);
   const q = String(url.searchParams.get("q") || "").replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 80);
   if (q.length < 2) throw new HttpError(400, "short_query", "Type at least two letters.");
-  const data = await tmdb(env, "/search/movie", {query: q, include_adult: "false", language: "en-GB", region: "GB", page: 1});
+  const data = await tmdb(env, "/search/movie", {query: q, include_adult: "false", language: "en-GB", region: placeOf(env, request, url), page: 1});
   return json({q, results: cards(data.results).slice(0, 12)}, 200, {"Cache-Control": "private, max-age=600"});
 }
 function cards(list) {
@@ -71,22 +75,23 @@ function cards(list) {
    values ever reach TMDB. TMDB stops at 500 pages per query; picking a year or decade reaches the rest. ---- */
 const SORTS = {popular: "popularity.desc", top: "vote_average.desc", new: "primary_release_date.desc", old: "primary_release_date.asc"};
 const FREE_SVC = ["tubi", "c4", "bbc", "itvx", "pluto", "plex", "ytf", "rakuten", "mx", "my5"];
-async function providerIds(env, mine) {
-  const want = new Set(mine.split(",").slice(0, 30));
+async function providerIds(env, mine, cc) {
+  const want = new Set(mine.split(",").slice(0, 80));
   if (want.has("hbos")) want.add("hbo");
   if (want.has("free")) FREE_SVC.forEach(k => want.add(k));
-  const data = await tmdb(env, "/watch/providers/movie", {watch_region: "GB", language: "en-GB"});
-  return (data.results || []).filter(p => want.has(serviceKey(p.provider_name, "flatrate"))).map(p => p.provider_id);
+  const data = await tmdb(env, "/watch/providers/movie", {watch_region: cc, language: "en-GB"});
+  const key = cc === "GB" ? n => serviceKey(n, "flatrate") : n => (serviceOf(n) || [])[0];
+  return (data.results || []).filter(p => want.has(key(p.provider_name))).map(p => p.provider_id);
 }
 export async function browse(env, request, url) {
   await limitIP(env, request, "browse", 240, 600);
-  const get = k => String(url.searchParams.get(k) || "");
+  const get = k => String(url.searchParams.get(k) || ""), cc = placeOf(env, request, url);
   const page = Math.min(500, Math.max(1, parseInt(get("page"), 10) || 1));
   const horror = get("scope") !== "all";
   const q = get("q").replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 80);
   const reply = (results, pages, total) => json({results, page, pages: Math.min(500, pages || 0), total: total || 0}, 200, {"Cache-Control": "private, max-age=600"});
   if (q.length >= 2) {
-    const data = await tmdb(env, "/search/movie", {query: q, include_adult: "false", language: "en-GB", region: "GB", page});
+    const data = await tmdb(env, "/search/movie", {query: q, include_adult: "false", language: "en-GB", region: cc, page});
     return reply(cards(data.results).filter(r => !horror || r.h), data.total_pages, data.total_results);
   }
   const sort = Object.prototype.hasOwnProperty.call(SORTS, get("sort")) ? get("sort") : "popular";
@@ -108,9 +113,9 @@ export async function browse(env, request, url) {
   // A handful of votes keeps the top of "Top rated" from being films three people have seen.
   if (sort === "top") params["vote_count.gte"] = horror ? 200 : 500;
   if (get("mine")) {
-    const ids = await providerIds(env, get("mine"));
+    const ids = await providerIds(env, get("mine"), cc);
     if (!ids.length) return reply([], 0, 0);
-    Object.assign(params, {watch_region: "GB", with_watch_providers: ids.join("|"), with_watch_monetization_types: "flatrate|free|ads"});
+    Object.assign(params, {watch_region: cc, with_watch_providers: ids.join("|"), with_watch_monetization_types: "flatrate|free|ads"});
   }
   const data = await tmdb(env, "/discover/movie", params);
   return reply(cards(data.results), data.total_pages, data.total_results);
@@ -156,6 +161,11 @@ function offersFrom(providers, releaseDate) {
   const plan = seen.has("hbo") ? hboPlan(releaseDate) : "hbo";
   return keep.map(o => o[0] === "hbo" ? [plan, "", null] : o).slice(0, 12);
 }
+/* The same for any other country: its own services, and free ones by name. */
+function offersElsewhere(m, cc) {
+  const at = offersIn(m, cc);
+  return at.sub.map(([key]) => [key, "", null]).concat(at.free.map(([, name]) => ["free:" + name.slice(0, 60), "", null])).slice(0, 12);
+}
 /* Subgenre tags and content flags from the synopsis and TMDB's keywords: the same rules refresh.py applies. */
 const TAG_RULES = [
   [/found footage|documentar|camcorder|live ?stream|webcam|footage|film crew|mockumentary|screenlife/, "found-footage"],
@@ -182,7 +192,7 @@ function gbCert(rd) {
   const c = gb && (gb.release_dates || []).map(x => x.certification).find(Boolean);
   return c ? String(c).toUpperCase().slice(0, 4) : undefined;
 }
-function filmRecord(m) {
+function filmRecord(m, cc) {
   const text = [m.title, m.overview, ...(((m.keywords || {}).keywords) || []).map(k => k.name)].join(" ").toLowerCase();
   const tags = new Set(), flags = new Set();
   for (const [re, tag] of TAG_RULES) if (re.test(text)) (tag.startsWith("f:") ? flags.add(tag.slice(2)) : tags.add(tag));
@@ -197,7 +207,7 @@ function filmRecord(m) {
     ce: cert, co: (m.production_countries || []).map(c => c.iso_3166_1).filter(c => /^[A-Z]{2}$/.test(c)).slice(0, 3),
     dir: (((m.credits || {}).crew) || []).filter(c => c.job === "Director").map(c => String(c.name).slice(0, 100)).slice(0, 2),
     imdb: ((m.external_ids || {}).imdb_id) || m.imdb_id || undefined,
-    ta: [...tags].sort(), fl: [...flags].sort(), g, ge: 1, o: offersFrom(m["watch/providers"], m.release_date),
+    ta: [...tags].sort(), fl: [...flags].sort(), g, ge: 1, o: cc === "GB" ? offersFrom(m["watch/providers"], m.release_date) : offersElsewhere(m, cc),
     tp: typeof m.poster_path === "string" && IMG_FILE.test(m.poster_path.slice(1)) ? m.poster_path : undefined,
     h: genres.includes(HORROR) ? 1 : 0, nh: genres.length && !genres.includes(HORROR) ? 1 : undefined
   };
@@ -206,8 +216,8 @@ function filmRecord(m) {
   return rec;
 }
 const tmId = raw => { const n = Number(raw); if (!Number.isInteger(n) || n < 1 || n > 1e9) throw new HttpError(404, "not_found", "No such film."); return n; };
-async function details(env, id) {
-  return filmRecord(await tmdb(env, `/movie/${id}`, {language: "en-GB", append_to_response: "credits,release_dates,watch/providers,keywords,external_ids"}));
+async function details(env, id, cc) {
+  return filmRecord(await tmdb(env, `/movie/${id}`, {language: "en-GB", append_to_response: "credits,release_dates,watch/providers,keywords,external_ids"}), cc);
 }
 /* A film by its IMDb id, with its synopsis and UK services, for the public film pages. */
 export async function movieByImdb(env, imdb) {
@@ -219,9 +229,9 @@ export async function movieByImdb(env, imdb) {
     return tmdb(env, `/movie/${hit.id}`, params);
   }
 }
-export async function findFilm(env, request, rawId) {
+export async function findFilm(env, request, rawId, url) {
   await limitIP(env, request, "film", 240, 600);
-  return json({film: await details(env, tmId(rawId))}, 200, {"Cache-Control": "private, max-age=3600"});
+  return json({film: await details(env, tmId(rawId), placeOf(env, request, url))}, 200, {"Cache-Control": "private, max-age=3600"});
 }
 
 /* Someone added this film to their list: count it, so the nightly rebuild brings it into the pool. Who added it isn't
@@ -230,7 +240,7 @@ export async function findFilm(env, request, rawId) {
 export async function findAdded(env, request, rawId) {
   await limitIP(env, request, "added", 20, 86400);
   await readJSON(request);
-  const id = tmId(rawId), rec = await details(env, id), t = now();
+  const id = tmId(rawId), rec = await details(env, id, "GB"), t = now();
   const snap = cleanSnap(rec);
   await env.DB.prepare(`INSERT INTO added (tm, imdb, t, y, h, f, n, first_at, last_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
                         ON CONFLICT(tm) DO UPDATE SET imdb = excluded.imdb, t = excluded.t, y = excluded.y, h = excluded.h, f = excluded.f,

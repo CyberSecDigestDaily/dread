@@ -14,9 +14,9 @@ function brWhen() {
   for (let y = now; y >= 1890; y--) out.push([String(y), String(y)]);
   return out;
 }
-const brServices = () => cfg.any ? [] : OWNABLE.filter(owns).concat(cfg.free ? ["free"] : []);
+const brServices = () => noInfo() ? [] : OWNABLE.filter(owns).concat(!cfg.free ? [] : isHome() ? ["free"] : FREE_ORDER.filter(k => !k.startsWith("free:")));
 function brQuery() {
-  const p = new URLSearchParams({scope: br.scope});
+  const p = new URLSearchParams({scope: br.scope, cc: where.cc});
   if (br.q.trim().length >= 2) p.set("q", br.q.trim());
   else {
     p.set("sort", br.sort);
@@ -47,7 +47,7 @@ async function brLoad(more) {
 function brIndex() {
   const tm = new Map(), name = new Map();
   for (const f of FILMS) {
-    if (f.tm) tm.set(f.tm, f);
+    if (tidOf(f)) tm.set(tidOf(f), f);
     if (f.y) [f.t, f.ot, f.aka].filter(Boolean).forEach(n => name.set(foldKey(n) + "|" + f.y, f));
   }
   return r => {
@@ -99,11 +99,12 @@ async function brOpen(btn) {
   if (btn.getAttribute("aria-busy") === "true") return;
   btn.setAttribute("aria-busy", "true");
   try {
-    const {film} = await api("GET", "/api/find/" + encodeURIComponent(btn.dataset.tm));
+    const {film} = await api("GET", "/api/find/" + encodeURIComponent(btn.dataset.tm) + "?cc=" + where.cc);
     let f = (film.imdb && FILMS.find(x => x.imdb === film.imdb && !x.foreign)) || BY.get(film.id);
     if (!f) {
       f = Object.assign({}, film, {added: 1, browse: 1});
       delete f.h;
+      placeFilm(f);
       BY.set(f.id, f); FEAT.set(f.id, features(f)); scoreFilm(f);
     }
     openFilm(f.id);

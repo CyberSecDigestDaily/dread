@@ -1,5 +1,5 @@
 // A stand-in for TMDB's API and image server, for the tests. Run: node tests/tmdb-mock.mjs [port]
-// Then start wrangler dev with --var TMDB_KEY:eyJtest --var TMDB_API:http://localhost:<port>/3 --var TMDB_IMG:http://localhost:<port>/t/p/
+// Then start wrangler dev with --var TEST_CC:1 (lets tests say which country they're in) --var TMDB_KEY:eyJtest --var TMDB_API:http://localhost:<port>/3 --var TMDB_IMG:http://localhost:<port>/t/p/
 import {createServer} from "node:http";
 
 const PORT = Number(process.argv[2] || 8790);
@@ -28,7 +28,9 @@ const FILMS = {
     production_countries: [{iso_3166_1: "AU"}], external_ids: {imdb_id: "tt0816556"}, credits: {crew: [{job: "Director", name: "Joel Anderson"}]},
     release_dates: {results: []}, keywords: {keywords: []},
     "watch/providers": {results: {GB: {flatrate: [{provider_name: "Shudder"}, {provider_name: "Now TV Cinema"}, {provider_name: "Now TV"}], ads: [{provider_name: "Tubi TV"}],
-      rent: [{provider_name: "Apple TV Store"}, {provider_name: "Amazon Video"}], buy: [{provider_name: "Amazon Video"}]}}}},
+      rent: [{provider_name: "Apple TV Store"}, {provider_name: "Amazon Video"}], buy: [{provider_name: "Amazon Video"}]},
+      US: {flatrate: [{provider_name: "Shudder Amazon Channel"}, {provider_name: "Shudder"}, {provider_name: "AMC+ Roku Premium Channel"}, {provider_name: "JustWatch TV Plus"}],
+        ads: [{provider_name: "The Roku Channel"}, {provider_name: "Tubi TV"}], rent: [{provider_name: "Fandango At Home"}], buy: [{provider_name: "Apple TV Store"}]}}}},
   // Fresh out of cinemas (four months ago): on HBO Max, its Amazon channel and NOW Cinema, and filed under NOW too.
   910: {id: 910, title: "The Vanishing Class", original_title: "The Vanishing Class", original_language: "en", runtime: 128,
     release_date: new Date(Date.now() - 120 * 864e5).toISOString().slice(0, 10),

@@ -1,6 +1,6 @@
 "use strict";
 /* Adding a film the Dread List doesn't have yet. Search TMDB through our own server (/api/find), pick the right one,
-   and it joins your list straight away with what TMDB knows: poster, synopsis, director and the UK services it's on.
+   and it joins your list straight away with what TMDB knows: poster, synopsis, director and where it streams in your country.
    The server counts the add (never who made it), and the nightly rebuild finds the film on JustWatch and brings it
    into everyone's pool with deep links and prices; your rating moves across to it by itself. */
 
@@ -38,7 +38,7 @@ async function runFind(q) {
   fnd.busy = true; fnd.err = "";
   renderFindResults();
   try {
-    const r = await api("GET", "/api/find?q=" + encodeURIComponent(q));
+    const r = await api("GET", `/api/find?cc=${where.cc}&q=${encodeURIComponent(q)}`);
     if (seq !== fnd.seq) return;
     fnd.res = r.results || [];
   } catch (e) {
@@ -52,7 +52,7 @@ async function runFind(q) {
 function renderFind() {
   $("findBox").innerHTML = `<form id="fFind" class="sq" role="search" novalidate>${SEARCH_ICON}<input type="search" id="fq" value="${esc(fnd.q)}" placeholder="Any film title" aria-label="Search every film" autocomplete="off" spellcheck="false" enterkeyhint="search"></form>
     <div id="findRes" aria-live="polite"></div>
-    <p class="hint small tmdb-note">Search results come from TMDB. Anything you add appears for everyone, with full UK availability, after the next morning refresh. This product uses the TMDB API but is not endorsed or certified by TMDB.</p>`;
+    <p class="hint small tmdb-note">Search results come from TMDB. Anything you add appears for everyone, with everywhere it streams, after the next morning refresh. This product uses the TMDB API but is not endorsed or certified by TMDB.</p>`;
   renderFindResults();
 }
 function renderFindResults() {
@@ -81,12 +81,13 @@ async function addFromTmdb(tm, how, btn) {
   const label = btn.textContent;
   btn.disabled = true; btn.textContent = "Adding…";
   try {
-    const {film} = await api("GET", "/api/find/" + encodeURIComponent(tm));
+    const {film} = await api("GET", `/api/find/${encodeURIComponent(tm)}?cc=${where.cc}`);
     let f = (film.imdb && FILMS.find(x => x.imdb === film.imdb && !x.foreign)) || BY.get(film.id);
     const fresh = !f;
     if (fresh) {
       f = Object.assign({}, film, {added: 1});
       delete f.h;
+      placeFilm(f);
       FILMS.push(f); BY.set(f.id, f); FEAT.set(f.id, features(f)); scoreFilm(f); buildDirs();
     }
     if ((fresh || f.added) && !f.nh) api("POST", "/api/find/" + encodeURIComponent(tm), {}).catch(() => { /* counting is best effort */ });
