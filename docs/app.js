@@ -71,11 +71,12 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const nowISO = () => new Date().toISOString();
 const todayISO = () => new Date().toISOString().slice(0, 10);
 const daysUntil = iso => Math.round((new Date(iso + "T12:00:00Z") - new Date(todayISO() + "T12:00:00Z")) / 864e5);
-let shortFmt = null, shortLoc = "";   // making one is slow, and lists of films ask for dozens of dates
-function shortDate(iso) {
-  if (shortLoc !== LOC()) { shortLoc = LOC(); shortFmt = new Intl.DateTimeFormat(shortLoc, {day: "numeric", month: "short"}); }
-  return shortFmt.format(new Date(iso + "T12:00:00Z"));
-}
+/* "31 Oct" in the UK, "Oct 31" in the US. By hand: the browser's own way takes a phone a tenth of a second to get going. */
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sept", "Oct", "Nov", "Dec"];
+const monthFirst = () => ["US", "CA", "PH"].includes(where.cc);
+const dayMonth = (d, m) => monthFirst() ? `${MONTHS[m]} ${d}` : `${d} ${MONTHS[m]}`;
+const shortDate = iso => dayMonth(Number(iso.slice(8, 10)), Number(iso.slice(5, 7)) - 1);
+const clock = d => { const h = d.getHours(), m = String(d.getMinutes()).padStart(2, "0"); return monthFirst() ? `${h % 12 || 12}:${m} ${h < 12 ? "am" : "pm"}` : `${String(h).padStart(2, "0")}:${m}`; };
 const runtime = m => m ? (m >= 60 ? `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m` : `${m}m`) : "";
 const store = {
   get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } },
