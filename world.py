@@ -1,0 +1,495 @@
+#!/usr/bin/env python3
+"""Streaming info for every country, and the deep cuts. Runs after refresh.py, before pages.py.
+
+refresh.py builds the pool from the UK's point of view. This looks every film in it up on TMDB, which passes on where
+JustWatch says each one streams, country by country, and adds a few thousand lesser-known horror films from TMDB. The
+TMDB key stays in the Worker: requests go through dreadlist.co.uk/api/build, which only answers this repository's own
+workflow runs (worker/build.js).
+
+Writes, all under docs/ and none of it committed:
+  where/<CC>.json   what streams where in one country: services, films, certificates and new arrivals
+  where/index.json  the countries we have, with how many films stream in each
+  pool.json         the pool without the UK's offers, for everywhere else (the UK uses data.json)
+  more.json         the deep cuts, a few hundred bytes each; lines.json holds their one-line synopses
+  links.json        direct addresses of films on Netflix, Disney+ and others, from Wikidata
+
+If TMDB or the Worker can't be reached, the last run's files (kept in the workflow's cache) go out again.
+Python standard library only.
+"""
+import collections
+import concurrent.futures as cf
+import datetime as dt
+import gzip
+import json
+import os
+import pathlib
+import re
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+import refresh as R
+
+ROOT = pathlib.Path(__file__).resolve().parent
+DOCS = ROOT / "docs"
+WHERE = DOCS / "where"
+STATE = ROOT / "cache" / "world.json.gz"
+SITE = os.environ.get("DREAD_SITE", "https://dreadlist.co.uk")
+TODAY = dt.date.today()
+HOME = "GB"
+BATCH, WORKERS = 40, 5
+MIN_FILMS = 150        # a country needs this many streaming films to be offered
+DETAILS_DAYS = 30      # a film's fixed details are asked for again after this long; where it streams, every night
+WIKI_DAYS = 21
+NEW_DAYS = 14
+# Deep cuts: horror on TMDB that enough people have voted on to trust the score.
+MORE_VOTES, MORE_SCORE, MORE_RUNTIME = 40, 4.8, 62
+FAMILY, DOCUMENTARY, ANIMATION, ACTION, HORROR = 10751, 99, 16, 28, 27
+
+NAMES = json.loads((ROOT / "worker" / "services.json").read_text(encoding="utf-8"))
+ENDING = re.compile(NAMES["ending"], re.I)
+STREAM = [(re.compile(p), key, name) for p, key, name in NAMES["stream"]]
+STORE = [(re.compile(row[0]), row[1]) for row in NAMES["store"]]
+LIBRARY, PAID, FIRST = set(NAMES["library"]), set(NAMES["paid"]), NAMES["first"]
+log = R.log
+
+
+# ---------- TMDB, by way of the Worker ----------
+
+_token = {"value": None, "at": 0.0}
+_lock = threading.Lock()
+
+
+def token():
+    """GitHub's signed proof that this is a run of our own workflow. Good for a few minutes, so renewed as we go."""
+    with _lock:
+        if time.time() - _token["at"] > 180:
+            url = os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"] + "&audience=" + urllib.parse.quote(SITE, safe="")
+            req = urllib.request.Request(url, headers={"authorization": "Bearer " + os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]})
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                _token.update(value=json.load(resp)["value"], at=time.time())
+        return _token["value"]
+
+
+def ask(path, params):
+    url = f"{SITE}/api/build{path}?{urllib.parse.urlencode(params)}"
+    for attempt in range(5):
+        try:
+            req = urllib.request.Request(url, headers={"authorization": "Bearer " + token(), "user-agent": R.UA, "accept-encoding": "gzip"})
+            with urllib.request.urlopen(req, timeout=120) as resp:
+                raw = resp.read()
+                return gzip.decompress(raw) if resp.headers.get("content-encoding") == "gzip" else raw
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                return None
+            log(f"  {path} answered {exc.code}")
+            if exc.code == 401:
+                _token["at"] = 0.0
+            time.sleep(11 if exc.code == 429 else 3 * (attempt + 1))
+        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as exc:
+            log(f"  {path} failed: {exc}")
+            time.sleep(3 * (attempt + 1))
+    return None
+
+
+def discover(pages, **params):
+    """Films from TMDB's discover list: horror, no adult titles."""
+    params = {"with_genres": HORROR, "include_adult": "false", "include_video": "false", "language": "en-US", **params}
+
+    def page(n):
+        raw = ask("/tmdb/discover/movie", {**params, "page": n})
+        return json.loads(raw) if raw else {}
+
+    first = page(1)
+    rest = range(2, min(pages, first.get("total_pages") or 1, 500) + 1)
+    with cf.ThreadPoolExecutor(WORKERS) as ex:
+        answers = [first, *ex.map(page, rest)]
+    return [r for a in answers for r in a.get("results") or []], first.get("total_results") or 0
+
+
+def films(ids, append):
+    """TMDB's record of each film, by TMDB or IMDb id: {id: record}. Films TMDB doesn't have are left out."""
+    def batch(some):
+        raw = ask("/films", {"ids": ",".join(map(str, some)), "append": ",".join(append)})
+        out = {}
+        for line in (raw or b"").split(b"\n"):
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError:  # cut off part-way: those films wait for tomorrow
+                continue
+            if row.get("m"):
+                out[row["id"]] = row["m"]
+        return out
+
+    got = {}
+    with cf.ThreadPoolExecutor(WORKERS) as ex:
+        for part in ex.map(batch, list(R.chunks(list(ids), BATCH))):
+            got.update(part)
+    return got
+
+
+# ---------- Service names ----------
+
+def slug(name):
+    return re.sub(r"[^a-z0-9]+", "-", name.lower().replace("+", " plus ")).strip("-")[:30].strip("-")
+
+
+def service(name):
+    """(key, name) for a streaming service as TMDB names it, or None to leave it out."""
+    base = ENDING.sub("", (name or "").strip()).strip()
+    low = base.lower()
+    for pattern, key, label in STREAM:
+        if pattern.search(low):
+            return (key, label) if key else None
+    key = slug(base)
+    return (key, base) if len(key) > 1 else None
+
+
+def store(name):
+    low = (name or "").lower().strip()
+    for pattern, label in STORE:
+        if pattern.search(low):
+            return label
+    return (name or "").strip() or None
+
+
+def offers(m):
+    """{country: {"s": services it's on by subscription, "f": free, "r": rent, "b": buy}} from one TMDB record."""
+    out = {}
+    for cc, w in ((m.get("watch/providers") or {}).get("results") or {}).items():
+        got = {"s": [], "f": [], "r": [], "b": []}
+        for kind, where in (("flatrate", "s"), ("free", "f"), ("ads", "f")):
+            for p in w.get(kind) or []:
+                hit = service(p.get("provider_name"))
+                if not hit:
+                    continue
+                # Prime Video and the like stay subscriptions even when TMDB files their cheaper tiers under "ads".
+                to = "s" if hit[0] in PAID or hit[0] in LIBRARY else where
+                if hit not in got[to]:
+                    got[to].append(hit)
+        got["s"] = [h for h in got["s"] if h not in got["f"]]
+        for kind, where in (("rent", "r"), ("buy", "b")):
+            for p in w.get(kind) or []:
+                name = store(p.get("provider_name"))
+                if name and name not in got[where]:
+                    got[where].append(name)
+        if any(got.values()):
+            out[cc] = got
+    return out
+
+
+# ---------- One country's file ----------
+
+def country(cc, by_film, certs, before):
+    """The file for one country. by_film: {tid: offers there}. before: the last run's file, for what's new."""
+    subs, free, label = collections.Counter(), collections.Counter(), {}
+    for o in by_film.values():
+        for where, count in (("s", subs), ("f", free)):
+            for key, name in o[where]:
+                count[key] += 1
+                label.setdefault(key, name)
+    # A service that mostly shows films free counts as free there. One that mostly doesn't lists its free films apart.
+    is_free = {k for k in label if free[k] and free[k] >= subs[k] and k not in PAID and k not in LIBRARY}
+    streams = {}
+    for tid, o in by_film.items():
+        keys = [k for k, _ in o["s"]] + [k if k in is_free else "free:" + label[k] for k, _ in o["f"]]
+        streams[tid] = list(dict.fromkeys(keys))
+    n = collections.Counter(k for ks in streams.values() for k in ks)
+    n = collections.Counter({k: c for k, c in n.items() if c >= 3})  # a service with one or two horror films is noise
+    rank = {k: i for i, k in enumerate(FIRST)}
+    order = sorted(n, key=lambda k: (k in is_free or k.startswith("free:"), rank.get(k, 99), -n[k], k))
+    at = {k: i for i, k in enumerate(order)}
+    shops = [s for s, _ in collections.Counter(s for o in by_film.values() for s in o["r"] + o["b"]).most_common(20)]
+    shop_at = {s: i for i, s in enumerate(shops)}
+    b36 = lambda i: "0123456789abcdefghijklmnopqrstuvwxyz"[i] if i < 36 else b36(i // 36) + b36(i % 36)
+    row = lambda ids: ".".join(b36(i) for i in sorted(ids))
+    out = {}
+    for tid, o in by_film.items():
+        cells = [row(at[k] for k in streams[tid] if k in at), row(shop_at[s] for s in o["r"] if s in shop_at),
+                 row(shop_at[s] for s in o["b"] if s in shop_at and s not in o["r"])]
+        text = "|".join(cells).rstrip("|")
+        if text:
+            out[tid] = text
+    # New here: on a service today, and not on it last time we looked, though we had the film and the service.
+    fresh = {}
+    if before:
+        old_keys = [s[0] for s in before.get("svc", [])]
+        cutoff = (TODAY - dt.timedelta(days=NEW_DAYS)).isoformat()
+        for tid, (day, key) in (before.get("n") or {}).items():
+            if day >= cutoff and key in streams.get(tid, []):
+                fresh[tid] = [day, key]
+        for tid, ks in streams.items():
+            if tid not in before.get("f", {}) or tid in fresh:
+                continue
+            was = {old_keys[int(i, 36)] for i in before["f"][tid].split("|")[0].split(".") if i}
+            new = [k for k in ks if k in at and k in old_keys and k not in was]
+            if new:
+                fresh[tid] = [TODAY.isoformat(), new[0]]
+    kind = lambda k: 1 if k in is_free or k.startswith("free:") else 2 if k in LIBRARY else 0
+    return {"v": 1, "cc": cc, "at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "svc": [[k, label.get(k, k[5:]), kind(k), n[k]] for k in order], "shop": shops, "f": out,
+            "c": {t: c for t, c in certs.items() if t in out}, "n": fresh}
+
+
+# ---------- Film details ----------
+
+US_TO_UK = {"G": "U", "PG": "PG", "PG-13": "12", "R": "15", "NC-17": "18", "X": "18", "UNRATED": None, "NR": None}
+GENRE_TAGS = {878: "sci-fi", 35: "comedy", 28: "action", 36: "period", 37: "period", 10752: "period", 16: "animated", 9648: "mystery"}
+KEEP_CERTS = {"GB", "US", "CA", "AU", "IE", "NZ", "DE", "FR", "ES", "IT", "NL", "SE", "DK", "NO", "FI", "BR", "MX", "IN", "PT", "PL", "JP", "ZA"}
+
+
+def certificates(m):
+    """{country: certificate}, the cinema release's where there are several."""
+    out = {}
+    for r in (m.get("release_dates") or {}).get("results") or []:
+        cc = r.get("iso_3166_1")
+        if cc in KEEP_CERTS:
+            rows = sorted((x for x in r.get("release_dates") or [] if x.get("certification")), key=lambda x: (x.get("type") != 3, x.get("type") or 9))
+            if rows and len(rows[0]["certification"]) <= 8:
+                out[cc] = rows[0]["certification"].strip()
+    return out
+
+
+def fixed(m):
+    """The parts of a TMDB record that don't change from day to day, as kept between runs."""
+    crew = (m.get("credits") or {}).get("crew") or []
+    year = (m.get("release_date") or "")[:4]
+    return {
+        "at": TODAY.isoformat(), "t": m.get("title") or "", "ot": m.get("original_title") or "", "y": int(year) if year.isdigit() else None,
+        "lg": m.get("original_language") or "", "rn": m.get("runtime") or None, "d": R.short(m.get("overview"), 170),
+        "g": [g["id"] for g in m.get("genres") or []], "k": [k["name"].lower() for k in (m.get("keywords") or {}).get("keywords") or []][:40],
+        "co": [c["iso_3166_1"] for c in m.get("production_countries") or []][:3],
+        "dir": [c["name"] for c in crew if c.get("job") == "Director"][:2],
+        "imdb": m.get("imdb_id") or (m.get("external_ids") or {}).get("imdb_id") or None,
+        "p": m.get("poster_path"), "c": certificates(m),
+        "rec": [r["id"] for r in (m.get("recommendations") or {}).get("results") or [] if HORROR in (r.get("genre_ids") or [])][:20],
+    }
+
+
+def deep_record(tid, f, wd):
+    """A deep cut in the shape the page uses for its pool, minus the synopsis (lines.json) and anything empty."""
+    text = " ".join([f["t"], f.get("d") or "", *f["k"]]).lower()
+    known = wd.get(f.get("imdb") or "", "")
+    tags, flags, splatter = set(), set(), False
+    for rules, against in ((R.TXT_RULES, text), (R.WD_RULES, known)):
+        for pattern, tag in rules:
+            if against and re.search(pattern, against):
+                if tag == "_splatter":
+                    splatter = True
+                elif tag.startswith("f:"):
+                    flags.add(tag[2:])
+                else:
+                    tags.add(tag)
+    tags |= {GENRE_TAGS[g] for g in f["g"] if g in GENRE_TAGS}
+    cert = f["c"].get("GB") or US_TO_UK.get((f["c"].get("US") or "").upper())
+    lang = {"cn": "zh"}.get(f["lg"], f["lg"])
+    rec = {
+        "id": f"tmdb-{tid}", "tm": int(tid), "t": f["t"][:200], "y": f["y"], "ot": f["ot"][:200] if R.norm(f["ot"]) != R.norm(f["t"]) else None,
+        "lg": lang if lang != "en" else None, "rn": f["rn"], "co": f["co"], "dir": f["dir"], "imdb": f["imdb"],
+        "ta": sorted(tags), "fl": sorted(flags), "g": R.gore_estimate(cert, tags, text, splatter), "ge": 1, "tp": f["p"],
+        "v": f.get("v"), "vc": f.get("vc"),
+    }
+    return {k: v for k, v in rec.items() if v not in (None, [], "", 0)}
+
+
+def is_horror(f, wd):
+    """TMDB calls plenty of things horror. Leave out what refresh.py would: documentaries, family films, and animated
+    action that Wikidata doesn't call horror."""
+    known = wd.get(f.get("imdb") or "", "")
+    g = set(f["g"])
+    if HORROR not in g or DOCUMENTARY in g or FAMILY in g:
+        return False
+    if ANIMATION in g and "horror" not in known:
+        return False
+    return (f.get("rn") or 0) >= MORE_RUNTIME and bool(f.get("y")) and bool(f.get("p"))
+
+
+# ---------- Direct addresses, from Wikidata ----------
+
+LINKS = {"nf": ("P1874", r"\d{5,10}"), "dp": ("P7595", r"[A-Za-z0-9-]{6,40}"), "dpb": ("P13902", r"[a-z0-9-]{10,60}"), "hulu": ("P6466", r"[A-Za-z0-9-]{6,120}"),
+         "hbo": ("P8298", r"[A-Za-z0-9/:_-]{6,120}"), "pv": ("P14462", r"amzn1\.dv\.gti\.[0-9a-f-]{36}"), "atv": ("P9586", r"umc\.cmc\.[a-z0-9]{10,40}"),
+         "tubi": ("P7760", r"\d{3,9}"), "kanopy": ("P7985", r"[A-Za-z0-9-]{3,120}"), "mubi": ("P7299", r"\d{1,8}"), "criterion": ("P9584", r"\d{1,6}[a-z0-9-]*"),
+         "peacock": ("P11815", r"[A-Za-z0-9/-]{6,160}"), "lb": ("P6127", r"[a-z0-9-]{1,120}")}
+
+
+def addresses(imdb_ids):
+    """{imdb id: {service: its id for the film}} from Wikidata's statements, which anyone may use."""
+    out = {}
+    for batch in R.chunks(sorted(imdb_ids), 150):
+        values = "VALUES ?imdb { " + " ".join(json.dumps(i) for i in batch) + " } ?film wdt:P345 ?imdb . "
+        rows = R.sparql_rows("SELECT ?imdb " + " ".join(f"(SAMPLE(?{k}_) AS ?{k})" for k in LINKS) + " WHERE { " + values +
+                             " ".join(f"OPTIONAL {{ ?film wdt:{p} ?{k}_ }}" for k, (p, _) in LINKS.items()) + " } GROUP BY ?imdb")
+        for b in rows or []:
+            got = {k: b[k]["value"] for k, (_, ok) in LINKS.items() if k in b and re.fullmatch(ok, b[k]["value"])}
+            if got:
+                out[b["imdb"]["value"]] = got
+        time.sleep(1)
+    return out
+
+
+# ---------- Main ----------
+
+def load_state():
+    try:
+        with gzip.open(STATE, "rt", encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, json.JSONDecodeError, EOFError):
+        return {}
+
+
+def write(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
+
+
+def stale(day, days):
+    return not day or day < (TODAY - dt.timedelta(days=days)).isoformat()
+
+
+def main():
+    data = json.loads((DOCS / "data.json").read_text(encoding="utf-8"))
+    pool = data["films"]
+    state = load_state()
+    known, tid_of, wiki, links = state.get("films") or {}, state.get("tid") or {}, state.get("wiki") or {}, state.get("links") or {}
+    if not os.environ.get("ACTIONS_ID_TOKEN_REQUEST_URL"):
+        log("Not a workflow run, so TMDB can't be asked. Keeping whatever is in docs/where.")
+        return 0
+
+    # 1. Which films: everything in the pool, plus the deep cuts. The full list of those is a weekly job; new releases
+    #    and whatever's popular are looked at every night.
+    found, total = {}, state.get("total") or 0
+    by_votes = {"sort_by": "vote_count.desc", "vote_count.gte": MORE_VOTES}
+    if stale(state.get("listed"), 7) or not state.get("deep"):
+        rows, _ = discover(500, **by_votes)
+        if len(rows) > 3000:
+            found = {str(r["id"]): r for r in rows}
+            state["listed"] = TODAY.isoformat()
+    else:
+        found = {t: None for t in state["deep"]}
+        for extra in ({"primary_release_date.gte": (TODAY - dt.timedelta(days=500)).isoformat(), **by_votes}, {"sort_by": "popularity.desc", "vote_count.gte": MORE_VOTES}):
+            rows, _ = discover(15, **extra)
+            found.update({str(r["id"]): r for r in rows})
+    _, count = discover(1, sort_by="popularity.desc")
+    total = count or total
+    if not found and not known:
+        log("TMDB unreachable and nothing saved; leaving the other countries as they are.")
+        return 0
+    wanted = [t for t, r in found.items() if not r or (r.get("vote_average") or 0) >= MORE_SCORE and not {DOCUMENTARY, FAMILY} & set(r.get("genre_ids") or [])]
+    log(f"TMDB: {len(found)} horror films with {MORE_VOTES}+ votes, {len(wanted)} worth a look")
+
+    # 2. Where everything streams tonight, and the fixed details of films we haven't seen lately.
+    imdb_ids = [f["imdb"] for f in pool if f.get("imdb")]
+    fixed_parts = ["release_dates", "keywords", "credits", "external_ids", "recommendations"]
+    pool_ids = {tid_of.get(i) or i for i in imdb_ids}
+    every = pool_ids | set(wanted)
+    old = {i for i in every if stale((known.get(i) or {}).get("at"), DETAILS_DAYS)}
+    started = time.time()
+    where, seen = {}, set()
+    for ids, parts in ((sorted(old), ["watch/providers", *fixed_parts]), (sorted(every - old), ["watch/providers"])):
+        for asked, m in films(ids, parts).items():
+            tid = str(m["id"])
+            if asked.startswith("tt"):
+                tid_of[asked] = tid
+            if len(parts) > 1:
+                known[tid] = fixed(m)
+            if tid in known:
+                known[tid].update(v=round(m.get("vote_average") or 0, 1), vc=m.get("vote_count") or 0)
+            where[tid] = offers(m)
+            seen.add(tid)
+    log(f"Looked up {len(seen)} of {len(every)} films in {time.time() - started:.0f}s ({len(old)} in full)")
+    if len(seen) < 0.6 * len(every):
+        log("Too many lookups failed to trust; keeping the last run's files.")
+        return 0
+
+    # 3. Which of them are deep cuts: horror by our own reading, and not in the pool already.
+    in_pool = {tid_of[i] for i in imdb_ids if i in tid_of}
+    pool_imdb = set(imdb_ids)
+    cand = {t: known[t] for t in wanted if t in known and t not in in_pool and known[t].get("imdb") not in pool_imdb}
+    ask_wiki = {f["imdb"] for f in cand.values() if f.get("imdb")}
+    if stale(state.get("wikied"), WIKI_DAYS) or len(ask_wiki - set(wiki)) > 400:
+        text, _ = R.wikidata(ask_wiki)
+        if text:
+            wiki = text
+            state["wikied"] = TODAY.isoformat()
+    elif ask_wiki - set(wiki):
+        wiki.update(R.wikidata(ask_wiki - set(wiki))[0])
+    deep = {t: f for t, f in cand.items() if is_horror(f, wiki)}
+    log(f"Deep cuts: {len(deep)} of {len(cand)}")
+
+    # 4. The pool with TMDB ids, for matching films to countries.
+    tid = {f["id"]: tid_of[f["imdb"]] for f in pool if f.get("imdb") in tid_of}
+    for f in pool:
+        if f["id"] in tid:
+            f["tid"] = int(tid[f["id"]])
+    checked = data.get("checked")
+    (DOCS / "data.json").write_text('{"v":2,"checked":"' + str(checked) + '","source":"JustWatch UK, Wikidata","films":[\n' +
+                                    ",\n".join(json.dumps(f, ensure_ascii=False, separators=(",", ":")) for f in pool) + "\n]}\n", encoding="utf-8")
+    uk_only = {"o", "rent", "buy", "nw", "jw", "cin", "ce", "pop", "ls", "_k"}
+    write(DOCS / "pool.json", {"v": 2, "checked": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "source": "TMDB, JustWatch, Wikidata",
+                               "films": [{**{k: v for k, v in f.items() if k not in uk_only}, "o": []} for f in pool]})
+    page_id = {t: i for i, t in tid.items()} | {t: f"tmdb-{t}" for t in deep}
+    more, lines = [], {}
+    for t, f in sorted(deep.items(), key=lambda kv: -(kv[1].get("vc") or 0)):
+        r = deep_record(t, f, wiki)
+        sim = [page_id[str(x)] for x in f["rec"] if str(x) in page_id][:8]
+        if sim:
+            r["sim"] = sim
+        more.append(r)
+        if f.get("d"):
+            lines[r["id"]] = f["d"]
+    write(DOCS / "more.json", {"v": 1, "total": total, "films": more})
+    write(DOCS / "lines.json", lines)
+
+    # 5. A file per country.
+    here = in_pool | set(deep)
+    by_cc = collections.defaultdict(dict)
+    for t in here & set(where):
+        for cc, o in where[t].items():
+            by_cc[cc][t] = o
+    index, before_dir = [], {p.stem: p for p in WHERE.glob("??.json")}
+    kept = set()
+    for cc, films_there in sorted(by_cc.items()):
+        streaming = sum(1 for o in films_there.values() if o["s"] or o["f"])
+        if streaming < MIN_FILMS:
+            continue
+        before = json.loads(before_dir[cc].read_text(encoding="utf-8")) if cc in before_dir else None
+        certs = {t: known[t]["c"][cc] for t in films_there if t in known and cc in known[t].get("c", {})}
+        write(WHERE / f"{cc}.json", country(cc, films_there, certs, before))
+        index.append([cc, streaming])
+        kept.add(cc)
+    for cc, p in before_dir.items():
+        if cc not in kept:
+            p.unlink()
+    write(WHERE / "index.json", {"v": 1, "countries": sorted(index, key=lambda r: -r[1])})
+    log(f"Countries: {len(index)}. Most films: " + ", ".join(f"{cc} {n}" for cc, n in sorted(index, key=lambda r: -r[1])[:12]))
+
+    # 6. Direct addresses.
+    all_imdb = pool_imdb | {f["imdb"] for f in deep.values() if f.get("imdb")}
+    if stale(state.get("linked"), WIKI_DAYS) or len(all_imdb - set(state.get("asked") or [])) > 300:
+        got = addresses(all_imdb)
+        if got:
+            links = got
+            state["linked"], state["asked"] = TODAY.isoformat(), sorted(all_imdb)
+    of = {i: t for i, t in tid_of.items()} | {f["imdb"]: t for t, f in deep.items() if f.get("imdb")}
+    write(DOCS / "links.json", {of[i]: v for i, v in sorted(links.items()) if i in of})
+    log("Direct addresses: " + ", ".join(f"{k} {sum(1 for v in links.values() if k in v)}" for k in LINKS))
+
+    live = in_pool | set(deep) | set(wanted)
+    state.update(films={t: f for t, f in known.items() if t in live}, tid={i: t for i, t in tid_of.items() if i in pool_imdb},
+                 wiki=wiki, links=links, deep=sorted(wanted), total=total)
+    STATE.parent.mkdir(exist_ok=True)
+    with gzip.open(STATE, "wt", encoding="utf-8", compresslevel=6) as fh:
+        json.dump(state, fh, ensure_ascii=False, separators=(",", ":"))
+    size = lambda p: len(gzip.compress(p.read_bytes(), 6)) // 1024
+    log("Sizes, compressed: " + ", ".join(f"{p.name} {size(p)}KB" for p in [DOCS / n for n in ("data.json", "pool.json", "more.json", "lines.json", "links.json")] +
+                                          [WHERE / f"{cc}.json" for cc in ("US", "GB", "DE") if cc in kept]))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
