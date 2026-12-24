@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="tonight" android:enabled="true" android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/sc_tonight">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="uk.co.dreadlist.app"
+            android:targetClass="com.google.androidbrowserhelper.trusted.LauncherActivity" android:data="https://dreadlist.co.uk/#for" />
+    </shortcut>
+    <shortcut android:shortcutId="plan" android:enabled="true" android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/sc_plan_short" android:shortcutLongLabel="@string/sc_plan">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="uk.co.dreadlist.app"
+            android:targetClass="com.google.androidbrowserhelper.trusted.LauncherActivity" android:data="https://dreadlist.co.uk/#plan" />
+    </shortcut>
+    <shortcut android:shortcutId="watchlist" android:enabled="true" android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/sc_want">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="uk.co.dreadlist.app"
+            android:targetClass="com.google.androidbrowserhelper.trusted.LauncherActivity" android:data="https://dreadlist.co.uk/#want" />
+    </shortcut>
+</shortcuts>

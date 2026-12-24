@@ -1,0 +1,57 @@
+/* The Dread List on Android: a Trusted Web Activity, which is dreadlist.co.uk running full screen in Chrome with its own
+   icon, launcher shortcuts and Play Store listing. There's no app code of our own to keep in step with the site: a change
+   to the site is a change to the app. Passkeys, offline use and sharing are Chrome's. */
+plugins {
+    id "com.android.application"
+}
+
+// Signing for the Play Store. The upload key never goes in the repository: the workflow passes it in from GitHub secrets,
+// and without it the release bundle is built unsigned.
+def env = { name -> System.getenv(name) ?: "" }
+def signed = env("ANDROID_KEYSTORE_FILE") && file(env("ANDROID_KEYSTORE_FILE")).exists()
+
+android {
+    namespace "uk.co.dreadlist.app"
+    compileSdk 36
+
+    defaultConfig {
+        applicationId "uk.co.dreadlist.app"
+        minSdk 23
+        targetSdk 36
+        // The Play Store needs a higher number every upload: the workflow's run number does that.
+        versionCode((env("BUILD_NUMBER") ?: "1") as Integer)
+        versionName "1.0.0"
+    }
+
+    signingConfigs {
+        if (signed) {
+            upload {
+                storeFile file(env("ANDROID_KEYSTORE_FILE"))
+                storePassword env("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias env("ANDROID_KEY_ALIAS")
+                keyPassword env("ANDROID_KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            applicationIdSuffix ".debug"
+        }
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt")
+            if (signed) signingConfig signingConfigs.upload
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation "com.google.androidbrowserhelper:androidbrowserhelper:2.8.0"
+}

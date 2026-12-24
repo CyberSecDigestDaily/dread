@@ -19,7 +19,7 @@ function renderWelcome() {
       <h1>Find tonight’s horror film.</h1>
       <p class="wel-lede">The Dread List learns your taste from what you rate, and shows you where every film streams in the UK tonight: on the services you pay for, on free TV, or to rent.</p>
       <div class="btns left"><button type="button" class="btn big" data-wel="start">Start browsing</button>${acct.server === true ? `<button type="button" class="btn ghost big" data-wel="signin">${app ? "Sign in" : "I have an account"}</button>` : ""}</div>
-      <p class="hint">No ads, no tracking, no passwords. Free, and nothing to install.</p>
+      <p class="hint">No ads, no tracking, no passwords.${app ? "" : " Free, and nothing to install."}</p>
     </div>
     <ol class="wel-steps">
       <li><b>Rate what you’ve seen</b><span>Scores out of ten teach it your taste: folk horror over slashers, slow burns over jump scares. It shows you why it thinks you’ll like each film.</span></li>

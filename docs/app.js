@@ -118,8 +118,14 @@ const andList = xs => xs.length < 2 ? (xs[0] || "") : xs.slice(0, -1).join(", ")
 const plural = (n, one, many) => `${n.toLocaleString("en-GB")} ${n === 1 ? one : many || one + "s"}`;
 /* Wide screens get side-by-side layouts; phones get one column and a tab bar at the bottom. */
 const wide = () => { try { return matchMedia("(min-width: 700px)").matches; } catch (e) { return true; } };
-/* Added to the iPhone or Android home screen: its own window, with its own storage and sign-in. */
-const isStandalone = () => { try { return navigator.standalone === true || matchMedia("(display-mode: standalone)").matches; } catch (e) { return false; } };
+/* Inside the iPhone app (apps/ios), which shows this page in a web view and leaves its name in window.dreadApp. */
+const inApp = () => typeof window.dreadApp === "string";
+/* The app, or the site added to an iPhone or Android home screen: its own window, with its own storage and sign-in. */
+const isStandalone = () => { try { return inApp() || navigator.standalone === true || matchMedia("(display-mode: standalone)").matches; } catch (e) { return false; } };
+/* A note to the app around the page: tonight's picks for its widget and Siri, or a tap you can feel. Does nothing in a browser. */
+function tellApp(msg) {
+  try { if (inApp()) window.webkit.messageHandlers.dread.postMessage(msg); } catch (e) { /* an older app, or none */ }
+}
 /* The phone's share sheet where there is one (Messages, WhatsApp, Instagram…), otherwise copy the link. Returns true
    when the share sheet took it. Call it straight from a tap: browsers only allow sharing in answer to one. */
 async function shareLink(data) {
@@ -806,6 +812,7 @@ function renderTonight() {
   if (cfg.any) { if (!pool.length) { box.innerHTML = lab("Your best unseen match.") + `<p class="none">Nothing unseen fits your filters.</p>`; return; } }
   else if (!pool.length) { box.innerHTML = lab(`Your best unseen match on ${esc(phrase)}. ${change}`) + `<p class="none">Nothing unseen is on your services right now.</p>`; return; }
   const top = pool.slice(0, 6), f = top[ui.roll % top.length], a = avail(f);
+  if (inApp()) tellTonight(pool);
   box.innerHTML = lab(cfg.any ? what + "." : `${what} on ${esc(phrase)}. ${change}`, top.length > 1) +
     `<div class="film-lite" data-id="${esc(f.id)}">
       <button type="button" class="tpst" data-act="open" tabindex="-1" aria-hidden="true">${posterHTML(f, "", 92, 138)}</button>
@@ -816,6 +823,17 @@ function renderTonight() {
         <div class="acts">${actsHTML(f)}</div>
       </div>
     </div>${planLineHTML()}`;
+}
+/* The best five for the app's widget, led by tonight's planned film if there is one. Only sent when they change. */
+let toldTonight = "";
+function tellTonight(pool) {
+  const planned = typeof plannedTonight === "function" ? plannedTonight() : null;
+  const films = [...new Set([planned, ...pool.slice(0, 5)].filter(Boolean))].slice(0, 5).map(f => {
+    const a = avail(f), at = a.own[0] || a.free[0];
+    return {id: f.id, t: f.t, y: f.y || 0, m: cold() ? 0 : f._m || 0, on: at && !cfg.any ? ownName(at[0]) : "", w: f.w || f.d || "", p: posterSrc(f, true) || ""};
+  });
+  const key = JSON.stringify(films);
+  if (key !== toldTonight) { toldTonight = key; tellApp({type: "tonight", films}); }
 }
 /* Under Watch tonight: tonight's planned film, or a way to start a plan. */
 function planLineHTML() {
@@ -1183,6 +1201,7 @@ function act(id, what, extra) {
     const s = clamp(Math.round(Number(extra)) || 0, 1, 10);
     ui.rating.delete(id);
     setEntry(id, {s, r: tierOf(s), seen: 1}, `${f.t}: ${s}/10, ${SCORE_WORD[s]}`);
+    tellApp({type: "buzz"});
   }
   else if (what === "clear") setEntry(id, {}, `Removed your rating for ${f.t}`);
 }
@@ -1395,6 +1414,7 @@ function setCfg(patch, rebar) {
 function applyTheme() {
   if (cfg.theme === "auto") delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = cfg.theme;
+  tellApp({type: "theme", v: cfg.theme});
 }
 function fillSettings() {
   // Built once, then only ticked and unticked, so a switch keeps its focus and animation as you use it.

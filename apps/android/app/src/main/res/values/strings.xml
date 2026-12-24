@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Dread List</string>
+    <string name="launch_url" translatable="false">https://dreadlist.co.uk/#for</string>
+    <string name="manifest_url" translatable="false">https://dreadlist.co.uk/manifest.webmanifest</string>
+    <string name="asset_statements" translatable="false">[{\"relation\": [\"delegate_permission/common.handle_all_urls\", \"delegate_permission/common.get_login_creds\"], \"target\": {\"namespace\": \"web\", \"site\": \"https://dreadlist.co.uk\"}}]</string>
+    <string name="sc_tonight">Watch tonight</string>
+    <string name="sc_plan">Plan your nights</string>
+    <string name="sc_plan_short">Plan</string>
+    <string name="sc_want">Watchlist</string>
+</resources>
