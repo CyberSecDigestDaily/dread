@@ -461,6 +461,10 @@ const uniq = Math.random().toString(36).slice(2, 7);
   }
 
   section("Well-known files and headers");
+  {
+    const g = await fetch(BASE + "/googlefa7b9c8ca7dbe7bc.html", {redirect: "manual"});
+    ok(g.status === 200 && await g.text() === "google-site-verification: googlefa7b9c8ca7dbe7bc.html", "Google can check the site is ours");
+  }
   const sec = await fetch(BASE + "/.well-known/security.txt");
   ok(sec.status === 200 && /^Contact: /m.test(await sec.text()), "security.txt is served");
   const rob = await fetch(BASE + "/robots.txt");

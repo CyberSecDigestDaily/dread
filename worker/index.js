@@ -120,6 +120,9 @@ Disallow: /l/
 
 Sitemap: https://dreadlist.co.uk/sitemap.xml
 `;
+/* Proves to Google that this site is ours, for Search Console. Public by design. Served here because the static files
+   answer .html addresses with a redirect, which Google won't take. Removing it drops the site from Search Console. */
+const GOOGLE = "/googlefa7b9c8ca7dbe7bc.html";
 const text = (body, maxAge) => new Response(body, {headers: {"Content-Type": "text/plain; charset=utf-8", "Cache-Control": `public, max-age=${maxAge}`}});
 
 export default {
@@ -137,6 +140,7 @@ export default {
     }
     if (url.pathname === "/.well-known/security.txt") return withHeaders(text(SECURITY_TXT, 86400), "api");
     if (url.pathname === "/robots.txt") return withHeaders(text(ROBOTS_TXT, 86400), "api");
+    if (url.pathname === GOOGLE) return withHeaders(new Response("google-site-verification: " + GOOGLE.slice(1), {headers: {"Content-Type": "text/html; charset=utf-8", "X-Robots-Tag": "noindex"}}), "api");
     const links = url.pathname.startsWith("/.well-known/") ? appLinks(env, url.pathname) : null;
     if (links) return withHeaders(links, "api");
     if (url.pathname.startsWith("/film/")) return filmPage(env, request, url);

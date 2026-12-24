@@ -14,7 +14,7 @@
     // The API, profile and film pages, plus page documents so www.dreadlist.co.uk can be redirected to the bare domain.
     // Everything else (scripts, styles, data, posters, fonts) is served straight from the edge without the Worker.
     "run_worker_first": ["/api/*", "/u/*", "/l/*", "/film/*", "/", "/lists", "/lists/*", "/streaming", "/streaming/*", "/directors", "/director/*",
-      "/guides", "/guides/*", "/privacy", "/about"]
+      "/guides", "/guides/*", "/privacy", "/about", "/googlefa7b9c8ca7dbe7bc.html"]
   },
   "d1_databases": [
     {"binding": "DB", "database_name": "dread", "database_id": "229d59c1-21e5-4eb9-b299-0aa7e0512b7c"}

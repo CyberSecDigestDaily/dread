@@ -498,6 +498,7 @@ async def main():
         await pg.wait_for_selector("#linkBox .bigcode code")
         link_code = await pg.locator("#linkBox .bigcode code").inner_text()
         check(re.match(r"^[0-9A-Z]{4}-[0-9A-Z]{4}$", link_code), "device link code shown", link_code)
+        await pg.wait_for_selector("#lqr svg", timeout=5000)   # drawn by a script that loads when it's first needed
         check(await pg.locator("#lqr svg").count() == 1, "with a QR code")
         await pg.click('.set-nav [data-pane="services"]')
         await pg.wait_for_selector('.set-pane[data-pane="services"]:not([hidden]) [data-svc="sh"]')
