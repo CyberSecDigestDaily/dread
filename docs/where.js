@@ -192,7 +192,7 @@ const priced = (verb, r) => verb + (r[0] ? " " + pounds(r[0]) : "") + (r[1] ? " 
 /* ---------- Words that depend on the country ---------- */
 const freeNames = n => { const xs = FREE_ORDER.filter(k => SVC[k] && !k.startsWith("free:")).slice(0, n).map(k => SVC[k].n); return xs.length ? xs.join(", ") + (FREE_ORDER.length > n ? " and more" : "") : ""; };
 function showSource() {
-  const when = DATA_CHECKED && !isNaN(DATA_CHECKED) ? DATA_CHECKED.toLocaleString(LOC(), {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"}) : "unknown";
+  const when = DATA_CHECKED && !isNaN(DATA_CHECKED) ? `${dayMonth(DATA_CHECKED.getDate(), DATA_CHECKED.getMonth())}, ${clock(DATA_CHECKED)}` : "unknown";
   $("source").innerHTML = (isHome() ? `UK availability, prices and scores from JustWatch, refreshed every morning (last check ${esc(when)}).`
     : where.none ? `We don’t have streaming info for ${esc(ccName(where.cc))} yet.`
     : `What’s streaming ${esc(inPlace())}, from JustWatch by way of TMDB, refreshed every morning (last check ${esc(when)}).`) +

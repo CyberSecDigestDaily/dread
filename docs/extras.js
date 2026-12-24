@@ -41,7 +41,8 @@ function welcomeGo(what) {
 /* Fill in what the page couldn't know: the date, the country, and a few films streaming there tonight. */
 function renderWelcome() {
   const put = (id, t) => { if ($(id).textContent !== t) $(id).textContent = t; }, app = isStandalone(), place = inPlace();
-  put("welDate", new Date().toLocaleDateString(LOC(), {day: "2-digit", month: "short", year: "numeric"}).toUpperCase());
+  const d = new Date();
+  put("welDate", `${dayMonth(String(d.getDate()).padStart(2, "0"), d.getMonth())}${monthFirst() ? "," : ""} ${d.getFullYear()}`.toUpperCase());
   if (where.none) put("welHave", `finds the horror film you’ll like best that you haven’t seen. We don’t have streaming info for ${ccName(where.cc)} yet.`);
   document.querySelectorAll("#welcome [data-in]").forEach(e => { if (e.textContent !== place) e.textContent = place; });
   $("welIn").hidden = acct.server === false;
