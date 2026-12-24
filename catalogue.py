@@ -72,6 +72,7 @@ def load_tmdb(films):
     known, wiki = state.get("films") or {}, state.get("wiki") or {}
     for f in films + more:
         k = known.get(str(f.get("tid") or f.get("tm") or ""), {})
+        f["cast"], f["tr"] = (k.get("cast") or [])[:5], k.get("tr") or ""
         f["v"], f["vc"], f["td"] = k.get("v") or 0, k.get("vc") or 0, k.get("d") or ""
         # Horror first and foremost, for the ranked lists: TMDB files plenty of thrillers and action films under horror too.
         f["sure"] = bool(f.get("w") or 27 in (k.get("g") or [])[:2] or "horror" in wiki.get(f.get("imdb") or "", "") or "horror" in " ".join(k.get("k") or [])) and f.get("imdb") not in NOT_HORROR
@@ -191,6 +192,29 @@ def build(P, films, deep, picture=lambda key, h, fs: None):
                  + (f", then {fs[1]['t']} ({fs[1]['y']})." if len(fs) > 1 else "."))
         put(f"/director/{sl}", f"{name}’s horror films, ranked", f"{name}’s horror films, ranked", intro, fs, "Directors", crumb=("/directors", "Directors"), label=name)
 
+    # ---------- Actors ----------
+    by, ds = collections.defaultdict(list), {d for d, _, _ in directors}
+    for f in ranked:
+        if f["sure"]:
+            for i, a in enumerate(f.get("cast") or []):
+                by[a].append((f, i))
+    actors = []
+    for name, parts in by.items():
+        lead = sum(1 for _, i in parts if i < 3)
+        if name not in NO_PAGE and name not in ds and len(parts) >= 5 and lead >= 4 and sum(1 for f, _ in parts if f["vc"] >= 300) >= 4:
+            actors.append((name, [f for f, _ in parts], sum(min(f["vc"], 3000) / (1 + i / 2) for f, i in parts)))
+    actors.sort(key=lambda x: -x[2])
+    taken = set()
+    for name, fs, _ in actors[:150]:
+        sl = slug(name)
+        if not sl or sl in taken:
+            continue
+        taken.add(sl)
+        ys = [f["y"] for f in fs]
+        put(f"/actor/{sl}", f"{name}’s horror films, ranked", f"{name}’s horror films, ranked",
+            f"{len(fs)} horror films from {min(ys)} to {max(ys)}, best first. Start with {fs[0]['t']} ({fs[0]['y']}), then {fs[1]['t']} ({fs[1]['y']}).", fs, "Actors",
+            crumb=("/actors", "Actors"), label=name)
+
     # ---------- Streaming services ----------
     by_tid = {str(f.get("tid") or f.get("tm")): f for f in everything if f.get("tid") or f.get("tm")}
     countries, tally = [], {}
@@ -264,6 +288,15 @@ def build(P, films, deep, picture=lambda key, h, fs: None):
         (DOCS / "streaming.html").write_text(P.page("The best horror on every streaming service, by country | Dread List",
                                                     "The best horror films on Netflix, Prime Video, Shudder, Hulu, Disney+ and more, in the US, UK, Canada, Australia, Ireland and beyond. Checked every night.",
                                                     "/streaming", body), encoding="utf-8")
+
+    # ---------- Actors' front page ----------
+    stars = [m for m in made if m[2] == "Actors"]
+    if stars:
+        cards = "".join(f'<li><a href="{p}"><span class="hub-p" aria-hidden="true">{"".join(P.poster(f, "hub-img", 60, 85) for f in fs)}</span><b>{esc(n)}</b><small>{plural(k)}, starting with {esc(fs[0]["t"])}</small></a></li>' for p, n, _, fs, k in stars)
+        body = f"""<p class="crumb"><a href="/lists">Horror lists</a></p><h1 class="lp-h">Faces of horror</h1>
+<p class="lede">{len(stars)} actors who keep coming back to horror, with their films ranked and the one to watch first.</p><ul class="hub">{cards}</ul>{CREDIT}"""
+        (DOCS / "actors.html").write_text(P.page(f"{len(stars)} horror actors and their best films | Dread List",
+                                                 f"{', '.join(n for _, n, *_ in stars[:5])} and {len(stars) - 5} more: their horror films ranked, and the one to watch first.", "/actors", body), encoding="utf-8")
 
     # ---------- Directors' front page ----------
     ds = [m for m in made if m[2] == "Directors"]

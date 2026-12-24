@@ -7,7 +7,9 @@ docs/film/
 docs/lists/
 docs/lists.html
 docs/directors.html
+docs/actors.html
 docs/director/
+docs/actor/
 docs/streaming.html
 docs/streaming/
 docs/guides.html
@@ -38,3 +40,7 @@ docs/pool.json
 docs/more.json
 docs/lines.json
 docs/links.json
+docs/vault.json
+docs/people.json
+docs/start.json
+docs/start-pool.json

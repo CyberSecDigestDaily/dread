@@ -94,20 +94,24 @@ function renderBrowse(keepBar) {
   if (fnd.on === false) { $("browse").innerHTML = `<p class="empty">Browsing isn’t available right now.</p>`; return; }
   if (br.key !== brQuery()) brLoad(); else brResults();
 }
+/* Any film TMDB knows, ready to open: returns its id here. */
+async function fetchFilm(tm) {
+  const {film} = await api("GET", "/api/find/" + tm + "?cc=" + where.cc);
+  let f = (film.imdb && FILMS.find(x => x.imdb === film.imdb && !x.foreign)) || BY.get(film.id);
+  if (!f) {
+    f = Object.assign({}, film, {added: 1, browse: 1});
+    delete f.h;
+    placeFilm(f);
+    BY.set(f.id, f); scoreFilm(f);
+  }
+  return f.id;
+}
 async function brOpen(btn) {
   if (btn.dataset.fid) { openFilm(btn.dataset.fid); return; }
   if (btn.getAttribute("aria-busy") === "true") return;
   btn.setAttribute("aria-busy", "true");
   try {
-    const {film} = await api("GET", "/api/find/" + encodeURIComponent(btn.dataset.tm) + "?cc=" + where.cc);
-    let f = (film.imdb && FILMS.find(x => x.imdb === film.imdb && !x.foreign)) || BY.get(film.id);
-    if (!f) {
-      f = Object.assign({}, film, {added: 1, browse: 1});
-      delete f.h;
-      placeFilm(f);
-      BY.set(f.id, f); scoreFilm(f);
-    }
-    openFilm(f.id);
+    openFilm(await fetchFilm(Number(btn.dataset.tm)));
   } catch (e) { toast(e.message || "That didn’t work."); }
   btn.removeAttribute("aria-busy");
 }

@@ -127,7 +127,7 @@ async def main():
         async def hold(route):
             await gate.wait()
             await route.continue_()
-        await sp.route("**/data.json", hold)
+        await sp.route("**/start.json", hold)
         await sp.goto(BASE + "/")
         await sp.wait_for_selector("#welcome h1")
         check(await sp.evaluate("FILMS.length") == 0 and "in the UK" in await sp.locator(".wel-lede").inner_text(), "the welcome shows before the films have loaded")
@@ -136,6 +136,11 @@ async def main():
         gate.set()
         await sp.wait_for_selector("#xDlg[open] [data-ob-svc]")
         check(sp.url.endswith("/#for"), "then carries on by itself")
+        first = await sp.evaluate("[where.partial, forYouList().list.slice(0, 40).map(f => f.id)]")
+        await sp.evaluate("fullPlace()")
+        await sp.wait_for_function("() => !where.partial && FILMS.length > 2000")
+        after = await sp.evaluate("forYouList().list.slice(0, 40).map(f => f.id)")
+        check(first[0] and first[1] == after, "the first helping of films is in the same order as the whole pool")
 
         bare = await person(browser, "bare", mobile=True)
         bp = bare["page"]
@@ -295,6 +300,22 @@ async def main():
         await ip.goto(BASE + "/#plan")
         await ip.wait_for_function("() => typeof ui !== 'undefined' && ui.view === 'plan'")
         await ip.evaluate("savePlan([])")
+
+        print("\nThe vault, casts and trailers")
+        await ip.goto(BASE + "/#for")
+        await ip.evaluate("loadMore()")
+        await ip.wait_for_function("() => where.vault && FILMS.some(f => f.vault) && where.people", timeout=45000)
+        vault = await ip.evaluate("({n: FILMS.length, own: FILMS.filter(f => f.vault).length, twice: FILMS.length - new Set(FILMS.map(f => f.id)).size, on: FILMS.filter(f => f.vault && f.o.length).length, top: RANKED.slice(0, 20).some(f => f.vault)})")
+        check(vault["own"] > 1000 and vault["n"] > 10000 and vault["twice"] == 0 and vault["on"] > 100, "the vault joins the pool, once each, with where it streams", vault)
+        check(not vault["top"], "but not at the top of the list")
+        star = await ip.evaluate("actors()[0][0]")
+        await ip.evaluate("n => setDir(n)", star)
+        found = await ip.evaluate("n => { const l = forYouList().list; return [l.length, l.every(f => (f.cast || []).includes(n) || (f.dir || []).includes(n))]; }", star)
+        check(found[0] > 1 and found[1] and star in await ip.locator("#count").inner_text(), "films by actor", found)
+        await ip.evaluate("setDir('')")
+        clip = await ip.evaluate("(() => { const f = FILMS.find(f => !f.vault && trailerOf(f)); openFilm(f.id); return trailerOf(f); })()")
+        check(await ip.locator('#fdBody a[href="https://www.youtube.com/watch?v=' + clip + '"]').count() == 1, "the trailer is one tap away")
+        await ip.click("#closeFilm")
 
         print("\nMoods and the fear profile")
         mo = await person(browser, "moody", mobile=True)

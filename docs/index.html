@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-HJCpxmMAFn9O3gtJQq6Ybizo08688x8EOIIo1exx/Lg='; style-src 'self'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://api.github.com; manifest-src 'self'; base-uri 'none'; form-action 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-em63YI2p85qubdDVwF41OeaNk+ypLxPS6x3r7MP9R+o='; style-src 'self'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://api.github.com; manifest-src 'self'; base-uri 'none'; form-action 'self'">
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#12110C" media="(prefers-color-scheme: dark)">
@@ -29,7 +29,7 @@
 <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
 <link rel="apple-touch-icon" href="/icon-180.png">
 <link rel="manifest" href="/manifest.webmanifest">
-<script>try{var s=localStorage,l=location;if(l.pathname=="/"&&!l.hash&&!s.getItem("dread.welcomed.v1")&&!s.getItem("dread.acct.v1")&&!/"films":\{"/.test(s.getItem("dread.state.v1")))document.documentElement.className="first"}catch(e){}</script>
+<script>try{var s=localStorage,l=location,d=document,h=d.documentElement,n=!s.getItem("dread.acct.v1")&&!/"films":\{"/.test(s.getItem("dread.state.v1"));if(n){var k=d.createElement("link");k.rel="preload";k.as="fetch";k.crossOrigin="";k.href=(h.dataset.cc||"GB")=="GB"?"/start.json":"/start-pool.json";d.head.appendChild(k)}if(n&&l.pathname=="/"&&!l.hash&&!s.getItem("dread.welcomed.v1"))h.className="first"}catch(e){}</script>
 <link rel="stylesheet" href="/style.css">
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"Dread List","url":"https://dreadlist.co.uk/","applicationCategory":"EntertainmentApplication","operatingSystem":"Any","description":"A horror recommender that learns your taste and shows where every film streams tonight, in your country.","offers":{"@type":"Offer","price":"0","priceCurrency":"GBP"}}</script>
 <script src="/app.js" defer></script>
@@ -82,13 +82,13 @@
         <div class="btns left"><a class="btn big" href="/#for" data-wel="start">Start browsing</a><a class="btn ghost big" href="/#for" data-wel="signin" id="welIn">I have an account</a></div>
         <p class="hint" id="welHint">No ads, no tracking, no passwords. Free, and nothing to install.</p>
       </div>
+      <section class="strip wel-peek" id="welPeek" aria-label="Streaming tonight"></section>
       <ol class="wel-steps">
         <li><b>Rate what you’ve seen</b><span>Scores out of ten teach it your taste: folk horror over slashers, slow burns over jump scares. It shows you why it thinks you’ll like each film.</span></li>
         <li><b>Watch tonight</b><span>Your best unseen match on the services you pay for, or free, with a link to watch it. In the mood for something weird, or something gentle? Say so.</span></li>
         <li><b>Watch together</b><span>Shared lists rank films for everyone on them, so nobody gets stuck with a film they’ll hate.</span></li>
         <li><b>Plan a season</b><span>Fill 12 nights of Christmas, all of October, or a hundred nights to Halloween. Then keep a diary, and look back on your year.</span></li>
       </ol>
-      <section class="strip wel-peek" id="welPeek" aria-label="Streaming tonight"></section>
       <p class="wel-more"><a href="/lists/top-100-horror-films">The 100 best horror films</a><a href="/streaming">The best on every service</a><a href="/guides">Guides</a></p>
     </div>
   </section>
@@ -151,7 +151,7 @@
 </main>
 
 <footer class="foot">
-  <p class="foot-lists"><a href="/lists">Horror lists</a><a href="/streaming">Best on every service</a><a href="/guides">Guides</a><a href="/directors">Directors</a><a href="/lists/top-100-horror-films">The Top 100</a><a href="/lists/folk-horror">Folk horror</a><a href="/lists/found-footage-horror">Found footage</a><a href="/lists/liminal-horror">Liminal</a><a href="/lists/body-horror">Body horror</a><a href="/lists/low-gore-horror">Low gore</a><a href="/lists/horror-under-90-minutes">Under 90 minutes</a><a href="/lists/new-horror-2026">New in 2026</a></p>
+  <p class="foot-lists"><a href="/lists">Horror lists</a><a href="/streaming">Best on every service</a><a href="/guides">Guides</a><a href="/directors">Directors</a><a href="/actors">Actors</a><a href="/lists/top-100-horror-films">The Top 100</a><a href="/lists/folk-horror">Folk horror</a><a href="/lists/found-footage-horror">Found footage</a><a href="/lists/liminal-horror">Liminal</a><a href="/lists/body-horror">Body horror</a><a href="/lists/low-gore-horror">Low gore</a><a href="/lists/horror-under-90-minutes">Under 90 minutes</a><a href="/lists/new-horror-2026">New in 2026</a></p>
   <p class="keys" id="keys"><kbd>j</kbd><kbd>k</kbd> move <kbd>o</kbd> details <kbd>w</kbd> want <kbd>x</kbd> pass <kbd>1</kbd>–<kbd>9</kbd> <kbd>0</kbd> score <kbd>u</kbd> undo <kbd>/</kbd> search <kbd>r</kbd> another tonight</p>
   <p id="source"></p>
   <p><a href="/about">About</a> · <a href="/privacy">Privacy</a> · No ads, trackers or analytics. Sign-in is passkeys only: no passwords, no email.</p>

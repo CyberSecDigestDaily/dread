@@ -11,6 +11,9 @@ Writes, all under docs/ and none of it committed:
   where/index.json  the countries we have, with how many films stream in each
   pool.json         the pool without the UK's offers, for everywhere else (the UK uses data.json)
   more.json         the deep cuts, a few hundred bytes each; lines.json holds their one-line synopses
+  vault.json        the vault: thousands more that only a few people have voted on, loaded last
+  where/<CC>-v.json what streams where, for the vault
+  people.json       who's in each film, and its trailer on YouTube
   links.json        direct addresses of films on Netflix, Disney+ and others, from Wikidata
 
 If TMDB or the Worker can't be reached, the last run's files (kept in the workflow's cache) go out again.
@@ -49,6 +52,8 @@ WIKI_DAYS = 21
 NEW_DAYS = 14
 # Deep cuts: horror on TMDB that enough people have voted on to trust the score.
 MORE_VOTES, MORE_SCORE, MORE_RUNTIME = 40, 4.8, 62
+# The vault: everything else on TMDB that at least a few people have seen. Shown below better-known films (app.js).
+VAULT_VOTES, VAULT_SCORE, VAULT_RUNTIME, VAULT_MAX = 5, 3.0, 60, 9000
 FAMILY, DOCUMENTARY, ANIMATION, ACTION, HORROR = 10751, 99, 16, 28, 27
 
 NAMES = json.loads((ROOT / "worker" / "services.json").read_text(encoding="utf-8"))
@@ -223,7 +228,6 @@ def country(cc, by_film, certs, before):
     at = {k: i for i, k in enumerate(order)}
     shops = [s for s, _ in collections.Counter(s for o in by_film.values() for s in o["r"] + o["b"]).most_common(20)]
     shop_at = {s: i for i, s in enumerate(shops)}
-    b36 = lambda i: "0123456789abcdefghijklmnopqrstuvwxyz"[i] if i < 36 else b36(i // 36) + b36(i % 36)
     row = lambda ids: ".".join(b36(i) for i in sorted(ids))
     out = {}
     for tid, o in by_film.items():
@@ -284,8 +288,22 @@ def fixed(m):
         "dir": [c["name"] for c in crew if c.get("job") == "Director"][:2],
         "imdb": m.get("imdb_id") or (m.get("external_ids") or {}).get("imdb_id") or None,
         "p": m.get("poster_path"), "c": certificates(m),
+        "cast": [c["name"] for c in sorted((m.get("credits") or {}).get("cast") or [], key=lambda c: c.get("order", 99)) if c.get("name")][:6],
+        "tr": trailer(m), "vid": "videos" in m,
         "rec": [r["id"] for r in (m.get("recommendations") or {}).get("results") or [] if HORROR in (r.get("genre_ids") or [])][:20],
     }
+
+
+def trailer(m):
+    """The YouTube id of a film's trailer: an official one if there is one, else a teaser."""
+    vids = [v for v in (m.get("videos") or {}).get("results") or [] if v.get("site") == "YouTube" and v.get("type") in ("Trailer", "Teaser")
+            and re.fullmatch(r"[A-Za-z0-9_-]{11}", v.get("key") or "")]
+    vids.sort(key=lambda v: (v["type"] != "Trailer", not v.get("official"), v.get("published_at") or ""))
+    return vids[0]["key"] if vids else None
+
+
+def b36(i):
+    return "0123456789abcdefghijklmnopqrstuvwxyz"[i] if i < 36 else b36(i // 36) + b36(i % 36)
 
 
 def by_hand():
@@ -294,6 +312,7 @@ def by_hand():
 
 
 NOTED = by_hand()
+PITCHES = {(R.norm(c["t"]), c["y"]): c["w"] for c in json.loads((ROOT / "classics.json").read_text(encoding="utf-8"))["films"] if c.get("w")}
 
 
 def enrich(rec, f):
@@ -338,6 +357,16 @@ def deep_record(tid, f, wd):
     return enrich({k: v for k, v in rec.items() if v not in (None, [], "", 0)}, f)
 
 
+def people(films):
+    """Who's in what: names once each, then for each film the places of its first five in that list, and its trailer.
+    {"p": [name…], "f": {tid: "3.1f.20|<YouTube id>"}}, places in base 36."""
+    n = collections.Counter(p for f in films.values() for p in (f.get("cast") or [])[:5])
+    names = [p for p, _ in n.most_common()]
+    at = {p: b36(i) for i, p in enumerate(names)}
+    rows = {t: (".".join(at[p] for p in (f.get("cast") or [])[:5]) + "|" + (f.get("tr") or "")).rstrip("|") for t, f in films.items()}
+    return {"v": 1, "p": names, "f": {t: r for t, r in rows.items() if r}}
+
+
 def fetch_posters(deep):
     """Small posters for the deep cuts, served from here like the rest (docs/p/t<id>.webp). Returns the ids we have."""
     try:
@@ -368,7 +397,7 @@ def fetch_posters(deep):
         return {t for t in ex.map(get, deep.items()) if t}
 
 
-def is_horror(f, wd):
+def is_horror(f, wd, shortest=MORE_RUNTIME):
     """TMDB calls plenty of things horror. Leave out what refresh.py would: documentaries, family films, and animated
     action that Wikidata doesn't call horror."""
     known = wd.get(f.get("imdb") or "", "")
@@ -377,7 +406,7 @@ def is_horror(f, wd):
         return False
     if ANIMATION in g and "horror" not in known:
         return False
-    return (f.get("rn") or 0) >= MORE_RUNTIME and bool(f.get("y")) and bool(f.get("p"))
+    return (f.get("rn") or 0) >= shortest and bool(f.get("y")) and bool(f.get("p"))
 
 
 # ---------- Direct addresses, from Wikidata ----------
@@ -468,6 +497,7 @@ def main():
         if len(rows) > 3000:
             found = {str(r["id"]): r for r in rows}
             state["listed"] = TODAY.isoformat()
+            state.pop("vault", None)
     else:
         found = {t: None for t in state["deep"]}
         for extra in ({"primary_release_date.gte": (TODAY - dt.timedelta(days=500)).isoformat(), **by_votes}, {"sort_by": "popularity.desc", "vote_count.gte": MORE_VOTES}):
@@ -480,13 +510,23 @@ def main():
         return 0
     wanted = [t for t, r in found.items() if not r or (r.get("vote_average") or 0) >= MORE_SCORE and not {DOCUMENTARY, FAMILY} & set(r.get("genre_ids") or [])]
     log(f"TMDB: {len(found)} horror films with {MORE_VOTES}+ votes, {len(wanted)} worth a look")
+    if not state.get("vault"):
+        # TMDB lists 10,000 films a question at most, so ask in two halves.
+        rows = []
+        for when in ({"primary_release_date.lte": "2011-12-31"}, {"primary_release_date.gte": "2012-01-01"}):
+            rows += discover(400, sort_by="vote_count.desc", **{"vote_count.gte": VAULT_VOTES, "vote_count.lte": MORE_VOTES - 1}, **when)[0]
+        rows.sort(key=lambda r: -(r.get("vote_count") or 0))
+        state["vault"] = list(dict.fromkeys(str(r["id"]) for r in rows if (r.get("vote_average") or 0) >= VAULT_SCORE and r.get("poster_path") and r.get("overview")
+                                            and not {DOCUMENTARY, FAMILY} & set(r.get("genre_ids") or [])))[:VAULT_MAX]
+        log(f"The vault: {len(state['vault'])} of {len(rows)} worth a look")
+    quiet = set(state["vault"]) - set(wanted)
 
     # 2. Where everything streams tonight, and the fixed details of films we haven't seen lately.
     imdb_ids = [f["imdb"] for f in pool if f.get("imdb")]
-    fixed_parts = ["release_dates", "keywords", "credits", "external_ids", "recommendations"]
+    fixed_parts = ["release_dates", "keywords", "credits", "external_ids", "recommendations", "videos"]
     pool_ids = {tid_of.get(i) or i for i in imdb_ids}
-    every = pool_ids | set(wanted)
-    old = {i for i in every if stale((known.get(i) or {}).get("at"), DETAILS_DAYS)}
+    every = pool_ids | set(wanted) | quiet
+    old = {i for i in every if stale((known.get(i) or {}).get("at"), DETAILS_DAYS) or not known[i].get("vid")}
     started = time.time()
     where, seen, by_name = {}, set(), {}
     for ids, parts in ((sorted(old), ["watch/providers", *fixed_parts]), (sorted(every - old), ["watch/providers"])):
@@ -534,6 +574,10 @@ def main():
         wiki.update(R.wikidata(ask_wiki - set(wiki))[0])
     deep = {t: f for t, f in cand.items() if is_horror(f, wiki)}
     log(f"Deep cuts: {len(deep)} of {len(cand)}")
+    deep_imdb = {f["imdb"] for f in deep.values() if f.get("imdb")}
+    vault = {t: known[t] for t in quiet if t in known and t not in in_pool and t not in deep and known[t].get("imdb") not in pool_imdb | deep_imdb
+             and known[t].get("d") and is_horror(known[t], wiki, VAULT_RUNTIME)}
+    log(f"The vault: {len(vault)} of {len(quiet)}. Films in all: {len(pool) + len(deep) + len(vault)}")
 
     # 4. The pool with TMDB ids, for matching films to countries.
     tid = {f["id"]: tid_of[f["imdb"]] for f in pool if f.get("imdb") in tid_of} | by_name
@@ -541,6 +585,10 @@ def main():
         if f["id"] in tid:
             f["tid"] = int(tid[f["id"]])
         enrich(f, known.get(tid.get(f["id"]), {}))
+        if not f.get("w"):  # what we've written about well-known films, for the app as well as their pages
+            line = next((PITCHES[k] for k in ((R.norm(f["t"]), (f.get("y") or 0) + d) for d in (0, -1, 1)) if k in PITCHES), None)
+            if line:
+                f["w"] = line
     checked = data.get("checked")
     (DOCS / "data.json").write_text('{"v":2,"checked":"' + str(checked) + '","source":"JustWatch UK, Wikidata","films":[\n' +
                                     ",\n".join(json.dumps(f, ensure_ascii=False, separators=(",", ":")) for f in pool) + "\n]}\n", encoding="utf-8")
@@ -563,9 +611,11 @@ def main():
             lines[r["id"]] = f["d"]
     write(DOCS / "more.json", {"v": 1, "total": total, "films": more})
     write(DOCS / "lines.json", lines)
+    write(DOCS / "vault.json", {"v": 1, "films": [deep_record(t, f, wiki) for t, f in sorted(vault.items(), key=lambda kv: -(kv[1].get("vc") or 0))]})
+    write(DOCS / "people.json", people({t: known[t] for t in in_pool | set(deep) | set(vault) if t in known}))
 
     # 5. A file per country.
-    here = in_pool | set(deep)
+    here = in_pool | set(deep) | set(vault)
     by_cc = collections.defaultdict(dict)
     for t in here & set(where):
         for cc, o in where[t].items():
@@ -573,17 +623,23 @@ def main():
     index, before_dir = [], {p.stem: p for p in WHERE.glob("??.json")}
     kept = set()
     for cc, films_there in sorted(by_cc.items()):
-        streaming = sum(1 for o in films_there.values() if o["s"] or o["f"])
+        streaming = sum(1 for t, o in films_there.items() if t not in vault and (o["s"] or o["f"]))
         if streaming < MIN_FILMS:
             continue
         before = json.loads(before_dir[cc].read_text(encoding="utf-8")) if cc in before_dir else None
         certs = {t: known[t]["c"][cc] for t in films_there if t in known and cc in known[t].get("c", {})}
-        write(WHERE / f"{cc}.json", country(cc, films_there, certs, before))
+        whole = country(cc, films_there, certs, before)
+        # The vault's rows go in a file of their own, read with the vault, so nobody waits for them.
+        write(WHERE / f"{cc}-v.json", {part: {t: x for t, x in whole[part].items() if t in vault} for part in ("f", "c")})
+        for part in ("f", "c", "n"):
+            whole[part] = {t: x for t, x in whole[part].items() if t not in vault}
+        write(WHERE / f"{cc}.json", whole)
         index.append([cc, streaming])
         kept.add(cc)
     for cc, p in before_dir.items():
         if cc not in kept:
             p.unlink()
+            (WHERE / f"{cc}-v.json").unlink(missing_ok=True)
     write(WHERE / "index.json", {"v": 1, "countries": sorted(index, key=lambda r: -r[1])})
     alerts(pool, page_id, kept)
     log(f"Countries: {len(index)}. Most films: " + ", ".join(f"{cc} {n}" for cc, n in sorted(index, key=lambda r: -r[1])[:12]))
@@ -599,14 +655,14 @@ def main():
     write(DOCS / "links.json", {of[i]: v for i, v in sorted(links.items()) if i in of})
     log("Direct addresses: " + ", ".join(f"{k} {sum(1 for v in links.values() if k in v)}" for k in LINKS))
 
-    live = in_pool | set(deep) | set(wanted)
+    live = in_pool | set(deep) | set(wanted) | quiet
     state.update(films={t: f for t, f in known.items() if t in live}, tid={i: t for i, t in tid_of.items() if i in pool_imdb},
                  wiki=wiki, links=links, deep=sorted(wanted), total=total)
     STATE.parent.mkdir(exist_ok=True)
     with gzip.open(STATE, "wt", encoding="utf-8", compresslevel=6) as fh:
         json.dump(state, fh, ensure_ascii=False, separators=(",", ":"))
     size = lambda p: len(gzip.compress(p.read_bytes(), 6)) // 1024
-    log("Sizes, compressed: " + ", ".join(f"{p.name} {size(p)}KB" for p in [DOCS / n for n in ("data.json", "pool.json", "more.json", "lines.json", "links.json")] +
+    log("Sizes, compressed: " + ", ".join(f"{p.name} {size(p)}KB" for p in [DOCS / n for n in ("data.json", "pool.json", "more.json", "lines.json", "links.json", "vault.json", "people.json")] +
                                           [WHERE / f"{cc}.json" for cc in ("US", "GB", "DE") if cc in kept]))
     return 0
 

@@ -7,7 +7,7 @@ const SHELL = ["/", "/style.css", "/app.js", "/where.js", "/fear.js", "/account.
   "/fonts/ibm-plex-sans-latin-500-normal.woff2", "/fonts/ibm-plex-sans-latin-600-normal.woff2"];
 
 /* Film data: the country's files, kept as they're used, and the main ones when the page says which it needs. */
-const DATA = /^\/((data|pool|more|lines|links)\.json|where\/([A-Z]{2}|index)\.json)$/;
+const DATA = /^\/((data|pool|start|start-pool|more|lines|links|people|vault)\.json|where\/([A-Z]{2}(-v)?|index)\.json)$/;
 
 self.addEventListener("message", e => {
   const paths = ((e.data && e.data.keep) || []).filter(p => typeof p === "string" && DATA.test(p));

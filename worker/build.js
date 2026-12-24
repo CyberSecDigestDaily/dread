@@ -48,7 +48,7 @@ async function fromTheRebuild(env, request) {
   return true;
 }
 
-const APPEND = new Set(["watch/providers", "release_dates", "keywords", "credits", "external_ids", "recommendations"]);
+const APPEND = new Set(["watch/providers", "release_dates", "keywords", "credits", "external_ids", "recommendations", "videos"]);
 const MAX_FILMS = 40; // a Worker may make 50 requests of its own per visit
 
 /* Many films in one answer: {"id": <as asked>, "s": <TMDB's status>, "m": <TMDB's film, or null>}, a line each. The films

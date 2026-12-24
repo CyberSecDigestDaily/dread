@@ -3,12 +3,13 @@
    (<html data-cc>), so there is nothing to ask and nothing to keep; the country picker in Settings is for anyone who
    wants somewhere else. The UK's film data carries its own offers, with prices and leaving dates (data.json).
    Everywhere else gets the same pool without them (pool.json) and a file saying what streams there (where/<CC>.json).
-   Once the page is up, a few thousand lesser-known films join from more.json. world.py builds all of these nightly. */
+   Once the page is up, a few thousand lesser-known films join from more.json, then who's in everything (people.json) and
+   the vault, thousands more that only a few people have seen (vault.json, where/<CC>-v.json). world.py builds all of these nightly. */
 
 const HOME = "GB";
 const UK = {svc: Object.assign({}, SVC), own: OWNABLE.slice(), free: FREE_ORDER.slice()};
 /* data: the country's file. none: we have nothing for that country. ukMore: the UK's file, for the deep cuts only. */
-const where = {cc: HOME, data: null, none: false, more: null, ukMore: null, links: null, lines: null, list: null, busy: false};
+const where = {cc: HOME, data: null, none: false, more: null, ukMore: null, links: null, lines: null, people: null, vault: null, list: null, busy: false, partial: false, total: 0, full: null};
 
 /* Small places that watch what a neighbour watches. */
 const NEAR = {JE: "GB", IM: "GB", PR: "US", VI: "US", GU: "US", AS: "US", MP: "US", UM: "US", SJ: "NO", AX: "FI", FO: "DK", GL: "DK", BL: "FR", MF: "FR", RE: "FR", YT: "FR"};
@@ -32,8 +33,8 @@ const LOCALES = {US: "en-US", CA: "en-CA", AU: "en-AU", NZ: "en-NZ", IE: "en-IE"
 const LOC = () => LOCALES[where.cc] || "en-GB";
 
 /* ---------- Loading ---------- */
-async function getJSON(path) {
-  const r = await fetch(path, {cache: "no-cache"});
+async function getJSON(path, cache) {
+  const r = await fetch(path, {cache: cache || "no-cache"});   // "default" can use what the page has already asked for
   if (!r.ok) throw Object.assign(new Error(String(r.status)), {status: r.status});
   return r.json();
 }
@@ -42,6 +43,17 @@ async function loadPlace(cc) {
   if (cc === HOME) return {cc, films: await getJSON("/data.json"), data: null};
   const [films, data] = await Promise.all([orNull(getJSON("/pool.json")), orNull(getJSON(`/where/${cc}.json`))]);
   return {cc, films: films || await getJSON("/data.json"), data};
+}
+/* Someone new gets a few hundred films first (pages.py picks the ones they'd see), and the rest once those are up. */
+async function startPlace(cc) {
+  const [films, data] = await Promise.all([getJSON(cc === HOME ? "/start.json" : "/start-pool.json", "default"), cc === HOME ? null : orNull(getJSON(`/where/${cc}.json`))]);
+  return {cc, films, data, partial: true};
+}
+/* All of them: straight away, except while someone's still reading the welcome. */
+function fullPlace() {
+  if (!where.partial || where.full) return where.full;
+  where.full = freshen(loadPlace(where.cc)).then(() => { if (where.partial) where.full = null; else keepCopies(); });
+  return where.full;
 }
 /* The last copy this browser kept of a country's films (sw.js), to open on at once while today's comes down. Not if it's
    more than three days old: too much will have moved. */
@@ -56,8 +68,9 @@ async function keptPlace(cc) {
 async function freshen(today) {
   let p;
   try { p = await today; } catch (e) { return; }   // offline: the last copy will do
-  if (p.cc !== where.cc || where.busy || +new Date(p.films.checked) === +DATA_CHECKED) return;
+  if (p.cc !== where.cc || where.busy || (!where.partial && +new Date(p.films.checked) === +DATA_CHECKED)) return;
   setPlace(p);
+  if (where.vault) await vaultRows(p.cc);
   prepare(p.films);
   if (ALIAS.size && migrateAliases()) adoptGone();
   addMore();
@@ -66,7 +79,7 @@ async function freshen(today) {
 }
 /* Switch the page to a country: its services, then each film's offers there (placeFilm, as prepare() goes round). */
 function setPlace(p) {
-  Object.assign(where, {cc: p.cc, data: p.data, none: p.cc !== HOME && !p.data});
+  Object.assign(where, {cc: p.cc, data: p.data, none: p.cc !== HOME && !p.data, partial: !!p.partial, total: p.films.total || where.total});
   const rows = p.data ? p.data.svc : [];
   for (const k of Object.keys(SVC)) delete SVC[k];
   if (isHome()) Object.assign(SVC, UK.svc);
@@ -97,11 +110,21 @@ function placeFilm(f) {
 }
 /* What can wait until the page is up and idle: direct addresses, the deep cuts (the UK also needs its file for them),
    then their synopses. Any of them may not be built yet, or fail offline: the page does fine without. */
-function loadMore() { return where.loading = where.loading || fetchMore(); }
+function loadMore() { return where.loading = where.loading || Promise.resolve(fullPlace()).then(fetchMore); }
+/* Someone new has plenty to look at already: the rest waits for their first click, key or scroll, or a few seconds. */
+function onceSettled(then) {
+  if (where.settling) return;
+  where.settling = true;
+  const on = ["click", "keydown", "scroll"];
+  const now = () => { clearTimeout(timer); on.forEach(e => removeEventListener(e, now, true)); where.settling = false; then(); };
+  const timer = setTimeout(now, 6000);
+  setTimeout(() => on.forEach(e => addEventListener(e, now, {capture: true, passive: true})), 400);   // not the scroll to the top as a page opens
+}
 /* When: once the page has settled, and not while someone new is reading the welcome. Straight away if your plan needs
    them; never by itself on a connection set to save data. */
 function moreLater() {
   if (where.loading || !FILMS.length || ui.view === "welcome") return;
+  if (where.partial && !where.full) { onceSettled(() => { fullPlace(); moreLater(); }); return; }
   if ((cfg.plan || []).some(([, id]) => !BY.has(id) && !ALIAS.has(id))) loadMore();
   else if (!(navigator.connection && navigator.connection.saveData)) whenIdle(() => loadMore(), 4000);
 }
@@ -114,6 +137,16 @@ async function fetchMore() {
   const n = addMore();
   await breathe();
   if (n) joinIn(true);
+  fetchRest(quietly);
+}
+/* Nobody waits for these. */
+async function fetchRest(quietly) {
+  where.people = await quietly(getJSON("/people.json"));
+  if (where.people) { addPeople(); if (ui.film && $("filmDlg").open) renderFilmSheet(); }
+  await fetchLines(quietly);
+  await fetchVault(quietly);
+}
+async function fetchLines(quietly) {
   where.lines = await quietly(getJSON("/lines.json"));
   if (!where.lines) return;
   let shown = false;   // only worth a redraw if one of them is on the page
@@ -121,23 +154,59 @@ async function fetchMore() {
   for (const f of FILMS) if (!f.d && where.lines[f.id]) { f.d = where.lines[f.id]; shown = shown || page.has(f.id); }
   if (shown) joinIn();
 }
+/* The vault comes last, and not over a slow connection: search still finds those films through TMDB. */
+async function fetchVault(quietly) {
+  if (where.vault || /2g|3g/.test((navigator.connection || {}).effectiveType || "")) return;
+  await new Promise(ok => whenIdle(ok, 3000));
+  const vault = await quietly(getJSON("/vault.json"));
+  if (!vault) return;
+  await vaultRows(where.cc);
+  where.vault = vault;
+  await breathe();
+  if (addMore()) joinIn(true);
+}
+/* Where the vault's films stream in a country, added to that country's own rows. */
+async function vaultRows(cc) {
+  const w = cc === HOME ? where.ukMore : where.data;
+  if (!w || w.vault) return;
+  const more = await getJSON(`/where/${cc}-v.json`).catch(() => null);
+  if (more) { Object.assign(w.f, more.f); w.c = Object.assign(w.c || {}, more.c); w.vault = 1; }
+}
+/* Who's in each film, and its trailer. */
+const castOf = f => {
+  const row = where.people && tidOf(f) && where.people.f[tidOf(f)];
+  return row ? row.split("|")[0].split(".").filter(Boolean).map(i => where.people.p[parseInt(i, 36)]).filter(Boolean) : NONE;
+};
+const trailerOf = f => {
+  const key = where.people && tidOf(f) && (where.people.f[tidOf(f)] || "").split("|")[1];
+  return /^[A-Za-z0-9_-]{11}$/.test(key || "") ? key : "";
+};
+function addPeople() {
+  if (where.people) for (const f of FILMS) if (!f.cast) { const c = castOf(f); if (c.length) { f.cast = c; f._hay = undefined; } }
+  DIRS = null;
+}
 function addMore() {
-  if (!where.more) return 0;
+  const n = (where.more ? addFilms(where.more.films, 0) : 0) + (where.vault ? addFilms(where.vault.films, 1) : 0);
+  if (n) { NEIGH = null; DIRS = null; }
+  addPeople();
+  return n;
+}
+function addFilms(films, vault) {
   let n = 0;
-  for (const m of where.more.films) {
+  for (const m of films) {
     const cur = BY.get(m.id);
     if (ALIAS.has(m.id) || (cur && !cur.added)) continue;
-    const f = cur ? Object.assign(cur, m) : Object.assign({}, m);
+    const f = cur ? Object.assign(cur, m) : Object.assign({}, m), listed = cur && !cur.browse;
     delete f.added; delete f.browse;
     f.deep = 1;
+    if (vault) f.vault = 1;
     if (!f.d && where.lines) f.d = where.lines[f.id];
     placeFilm(f);
     if (!f.o) f.o = [];
-    if (!cur) { FILMS.push(f); BY.set(f.id, f); }
+    if (!listed && !(cur && FILMS.includes(cur))) { FILMS.push(f); BY.set(f.id, f); }
     FEAT.delete(f.id);
     n++;
   }
-  NEIGH = null; DIRS = null;
   return n;
 }
 /* Move the page to another country, after a change in Settings or when an account's choice arrives from elsewhere. */
@@ -149,6 +218,7 @@ async function goPlace() {
     const p = await loadPlace(cc);
     if (cc === HOME && where.more && !where.ukMore) where.ukMore = await orNull(getJSON("/where/GB.json"));
     setPlace(p);
+    if (where.vault) await vaultRows(cc);
     prepare(p.films);
     addMore();
     ui.svc = new Set(); ui.roll = 0;
