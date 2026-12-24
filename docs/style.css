@@ -508,6 +508,7 @@ dialog input[type="password"], dialog input[type="text"]{width:100%; padding:9px
 .set-pane{display:grid; gap:12px; align-content:start; max-width:560px}
 .set-pane > h3{margin:0; font-size:18px}
 .set-pane p{margin:0}
+#alertBox{display:grid; gap:12px}
 .set-dlg:not(.in-pane) .set-panes{display:none}
 .set-dlg.in-pane .set-nav{display:none}
 @media (max-width:699px){ .set-pane > h3{display:none} }
