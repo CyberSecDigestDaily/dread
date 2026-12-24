@@ -60,9 +60,12 @@ function films(env, ctx, url) {
   const params = [["language", "en-US"]].concat(parts.length ? [["append_to_response", parts.join(",")]] : []);
   const {readable, writable} = new TransformStream();
   const say = async text => { const w = writable.getWriter(); await w.write(te.encode(text)); w.releaseLock(); };
+  // A Worker gets six connections at once, and drops the oldest waiting ones past that: ask a few ahead, no more.
+  const ask = id => tmdbFetch(env, `/movie/${id}`, params, 3600).catch(() => null);
   const copy = async () => {
-    const asked = ids.map(id => tmdbFetch(env, `/movie/${id}`, params, 3600).catch(() => null));
+    const asked = ids.slice(0, 4).map(ask);
     for (let i = 0; i < ids.length; i++) {
+      if (i && i + 3 < ids.length) asked.push(ask(ids[i + 3]));
       const res = await asked[i], good = res && res.ok && res.body;
       await say(`{"id":"${ids[i]}","s":${res ? res.status : 0},"m":`);
       if (good) await res.body.pipeTo(writable, {preventClose: true}); else { if (res && res.body) await res.body.cancel(); await say("null"); }

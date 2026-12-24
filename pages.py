@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """Build the Dread List's public pages: one page per film (docs/film/<id>.html), the themed lists (docs/lists.html and
-docs/lists/<slug>.html), docs/sitemap.xml, and the pictures shown when a page is shared (docs/og/*.jpg).
+docs/lists/<slug>.html), the ranked and streaming pages (catalogue.py), the guides (guides.py), docs/sitemap.xml, and the
+pictures shown when a page is shared (docs/og/*.jpg).
 
 Run after refresh.py, in the same workflow. Everything it writes is generated, so none of it is committed (.gitignore);
 it goes straight to the deploy branch. The app at / doesn't depend on any of it.
 
-What's on these pages is ours or plain fact: hand-written pitches (films.json, classics.json), tags, gore levels, content
-flags, title, year, director, country, running time and certificate. No synopses, scores, prices or streaming offers from
-JustWatch. The Worker (worker/pages.js) adds the synopsis and UK services from TMDB as each page is served, with the
-credit TMDB asks for. Only films with a hand-written pitch are offered to search engines; the rest exist so that a shared
-link has a title and picture, and are marked noindex.
+What's on these pages is ours or plain fact: hand-written pitches (films.json, classics.json), tags, gore levels, fear
+profiles, content notes, title, year, director, country, running time and certificate, plus synopses, scores and streaming
+data from TMDB, with the credit TMDB asks for. Nothing from our own JustWatch feed. The Worker (worker/pages.js) adds
+where each film streams as its page is served. Films with a hand-written pitch, and well-known ones, are offered to search
+engines; the rest exist so that a shared link has a title and picture, and are marked noindex.
 
 Python standard library, plus Pillow for the pictures (skipped if it isn't installed)."""
 import html
@@ -20,6 +21,10 @@ import re
 import shutil
 import sys
 import unicodedata
+import urllib.parse
+
+import catalogue
+import guides
 
 ROOT = pathlib.Path(__file__).resolve().parent
 DOCS = ROOT / "docs"
@@ -33,8 +38,10 @@ TAGS = {"found-footage": "Found footage", "liminal": "Liminal", "claustrophobic"
         "survival": "Survival", "comedy": "Comedy", "action": "Action", "anthology": "Anthology", "mystery": "Mystery",
         "grief": "Grief", "slow-burn": "Slow burn", "practical-fx": "Practical effects", "bleak": "Bleak", "jumpy": "Jump scares",
         "animated": "Animated"}
-FLAGS = {"spiders": "spiders", "snakes": "snakes", "animal-harm": "harm to animals", "child-harm": "harm to children",
-         "sexual-violence": "sexual violence", "self-injury": "self-injury"}
+FLAGS = {"spiders": "spiders", "snakes": "snakes", "clowns": "clowns", "animal-harm": "harm to animals", "child-harm": "harm to children",
+         "sexual-violence": "sexual violence", "self-injury": "self-harm or suicide", "torture": "torture", "cannibalism": "cannibalism"}
+DIALS = ["Dread", "Jump scares", "Gore", "Weird", "Bleak", "Fun", "Pace"]
+KNOWN_VOTES = 1500  # films this well known get a page search engines can list, even without a pitch of ours
 GORE = {"L": ("Low", "Little or no blood."), "M": ("Medium", "Some blood and injury."), "H": ("High", "Bloody and violent."),
         "X": ("Extreme", "Graphic, and plenty of it."), "U": ("Not checked yet", "")}
 COUNTRY = {"US": "USA", "GB": "UK", "IE": "Ireland", "CA": "Canada", "AU": "Australia", "NZ": "New Zealand", "KR": "South Korea",
@@ -243,6 +250,12 @@ def similar(f, pool, idf, n):
 
 # ---------- HTML ----------
 
+def crumbs(*steps):
+    """Where a page sits, for search engines: (path, name) from the top down."""
+    return {"@context": "https://schema.org", "@type": "BreadcrumbList",
+            "itemListElement": [{"@type": "ListItem", "position": i + 1, "name": n, "item": SITE + p} for i, (p, n) in enumerate(steps)]}
+
+
 def page(title, desc, path, body, *, index=True, image="/og.png", kind="website", ld=None):
     robots = "" if index else '<meta name="robots" content="noindex, follow">\n'
     data = f'<script type="application/ld+json">{json.dumps(ld, ensure_ascii=False).replace("<", chr(92) + "u003c")}</script>\n' if ld else ""
@@ -274,13 +287,14 @@ def page(title, desc, path, body, *, index=True, image="/og.png", kind="website"
 {data}</head>
 <body class="page pub">
 <header class="top"><div class="top-in"><a class="brand" href="/"><i class="rec" aria-hidden="true"></i><span>Dread List</span></a>
-<nav class="pnav" aria-label="Site"><a href="/lists">Lists</a><a class="btn" href="/#for">Open the app</a></nav></div></header>
+<nav class="pnav" aria-label="Site"><a href="/lists">Lists</a><a href="/streaming">Streaming</a><a href="/directors">Directors</a><a href="/guides">Guides</a></nav>
+<a class="btn" href="/#for">Open the app</a></div></header>
 <main>
 {body}
 </main>
 <footer class="foot">
-<p>The Dread List learns your taste in horror and shows you where each film streams in the UK tonight. Free, no ads, no tracking.</p>
-<p><a href="/lists">All lists</a> · <a href="/about">About</a> · <a href="/privacy">Privacy</a></p>
+<p>The Dread List learns your taste in horror and shows you where each film streams tonight, wherever you are. Free, no ads, no tracking.</p>
+<p><a href="/lists">All lists</a> · <a href="/streaming">By streaming service</a> · <a href="/directors">Directors</a> · <a href="/guides">Guides</a> · <a href="/about">About</a> · <a href="/privacy">Privacy</a></p>
 <p class="tmdb">This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
 </footer>
 </body>
@@ -289,6 +303,8 @@ def page(title, desc, path, body, *, index=True, image="/og.png", kind="website"
 
 
 def poster(f, cls, w, h, lazy=True):
+    if f.get("pp") and f.get("tm"):
+        return f'<img class="{cls}" src="/p/t{int(f["tm"])}.webp" alt="" width="{w}" height="{h}"{" loading=lazy" if lazy else ""} decoding="async">'
     if f.get("px") and re.fullmatch(r"[a-z]{1,4}\d{1,12}", str(f.get("jid") or "")):
         return f'<img class="{cls}" src="/p/{f["jid"]}.webp" alt="" width="{w}" height="{h}"{" loading=lazy" if lazy else ""} decoding="async">'
     return f'<span class="{cls} blank" aria-hidden="true">?</span>'
@@ -314,7 +330,12 @@ def item(f, n=None, level="h2"):
     num = f'<span class="lp-n" aria-hidden="true">{n:02d}</span>' if n else ""
     return (f'<li>{num}<a class="lp-p" href="/film/{f["id"]}" tabindex="-1" aria-hidden="true">{poster(f, "lp-img", 74, 105)}</a>'
             f'<div><{level}><a href="/film/{f["id"]}">{esc(f["t"])}</a> <span class="yr">{f.get("y") or ""}</span></{level}>'
-            f'<p class="lp-f">{facts(f)}</p>' + (f'<p>{esc(f["w"])}</p>' if f.get("w") else "") + "</div></li>")
+            f'<p class="lp-f">{facts(f)}</p>' + (f'<p>{esc(line(f))}</p>' if line(f) else "") + "</div></li>")
+
+
+def line(f):
+    """What a film is about, in a line or two: our pitch, else TMDB's synopsis cut short."""
+    return f.get("w") or cut(f.get("td") or "", 170)
 
 
 def summary(f):
@@ -324,7 +345,7 @@ def summary(f):
     return f"{f.get('y') or ''} horror{who}".strip().capitalize() + (f": {', '.join(tags)}." if tags else ".")
 
 
-def film_page(f, lists_for, sims, og):
+def film_page(f, lists_for, sims, og, on=()):
     path, pitch = f"/film/{f['id']}", f.get("w")
     title = f"{f['t']} ({f['y']})" if f.get("y") else f["t"]
     crumb = lists_for[0] if lists_for else None
@@ -333,11 +354,17 @@ def film_page(f, lists_for, sims, og):
     g, gtext = GORE.get(f.get("g") or "M", GORE["M"])
     flags = [FLAGS[x] for x in f.get("fl") or [] if x in FLAGS]
     imdb = f.get("imdb") if re.fullmatch(r"tt\d{5,10}", str(f.get("imdb") or "")) else ""
-    rows = [f'<dt>Gore</dt><dd><b class="g-{esc(f.get("g") or "M")}">{g}.</b> {gtext}{" Estimated from its certificate and synopsis." if f.get("ge") else ""}</dd>']
-    if flags:
-        rows.append(f"<dt>Worth knowing</dt><dd>Contains {esc(', '.join(flags[:-1]) + ' and ' + flags[-1] if len(flags) > 1 else flags[0])}.</dd>")
+    rows = [f'<dt>Gore</dt><dd><b class="g-{esc(f.get("g") or "M")}">{g}.</b> {gtext}{" Estimated from its certificate, synopsis and keywords." if f.get("ge") else ""}</dd>']
+    dog = f'<a href="https://www.doesthedogdie.com/search?q={urllib.parse.quote(f["t"])}" rel="noopener nofollow">Does the Dog Die</a>'
+    rows.append(f"<dt>Worth knowing</dt><dd>Contains {esc(', '.join(flags[:-1]) + ' and ' + flags[-1] if len(flags) > 1 else flags[0])}. {dog} goes into detail.</dd>" if flags
+                else f"<dt>Worth knowing</dt><dd>We don’t have content notes for this one. {dog} may.</dd>")
     if tags:
         rows.append(f'<dt>Kind of horror</dt><dd><ul class="fp-tags">{tags}</ul></dd>')
+    profile = ""
+    if re.fullmatch(r"\d{7}", f.get("pr") or ""):
+        profile = ('<ul class="dials">' + "".join(f'<li><span class="lbl">{n}</span><span class="trk" aria-hidden="true"><i class="w{v}"></i></span><span class="v">{v}</span></li>'
+                                                  for n, v in zip(DIALS, f["pr"])) + '</ul><p class="hint">Out of 9. Worked out from its tags, keywords, certificate and length, so treat it as a guide.</p>')
+    also = [s for s in on if s is not crumb][:8]
     body = f"""<p class="crumb"><a href="/lists">Horror lists</a>{f' <span aria-hidden="true">/</span> <a href="/lists/{crumb["slug"]}">{esc(crumb["nav"])}</a>' if crumb else ""}</p>
 <article class="fp">
   {poster(f, "fp-img", 200, 284, lazy=False)}
@@ -351,7 +378,8 @@ def film_page(f, lists_for, sims, og):
 </article>
 <div id="live"{f' data-imdb="{imdb}"' if imdb else ""}><section><h2>Where to watch in the UK</h2>
 <p><a href="/#film={f["id"]}">Open it in the Dread List</a> to see where it’s streaming, what it costs to rent and when it leaves.</p></section></div>
-<section><h2>How bad does it get?</h2><dl class="fp-dl">{"".join(rows)}</dl></section>
+<section><h2>How bad does it get?</h2>{profile}<dl class="fp-dl">{"".join(rows)}</dl></section>
+{f'<section><h2>On these lists</h2><ul class="lp-more">{"".join(f"""<li><a href="{p}">{esc(n)}</a></li>""" for p, n in also)}</ul></section>' if also else ""}
 {f'<section><h2>More like {esc(f["t"])}</h2><ol class="lp">{"".join(item(s, level="h3") for s in sims)}</ol></section>' if sims else ""}"""
     ld = {"@context": "https://schema.org", "@type": "Movie", "name": f["t"], "url": SITE + path, "genre": "Horror",
           "description": pitch or summary(f)}
@@ -367,8 +395,15 @@ def film_page(f, lists_for, sims, og):
         ld["image"] = f"{SITE}/p/{f['jid']}.webp"
     if imdb:
         ld["sameAs"] = f"https://www.imdb.com/title/{imdb}/"
-    return page(f"{title}: where to watch, gore and what to expect | Dread List", cut(pitch or summary(f), 158), path, body,
-                index=bool(pitch), image=og or "/og.png", kind="video.movie", ld=ld)
+    about = pitch or (f"{cut(f['td'], 100)} " if f.get("td") else "") + f"Where to stream it, how gory and how scary it gets, and what it contains."
+    return page(f"{title}: where to watch, gore and what to expect | Dread List", cut(about, 158), path, body,
+                index=listed(f), image=og or "/og.png", kind="video.movie",
+                ld=[ld, crumbs(("/lists", "Horror lists"), *([(f"/lists/{crumb['slug']}", crumb["nav"])] if crumb else []), (path, title))])
+
+
+def listed(f):
+    """Whether search engines are offered this film's page."""
+    return bool(f.get("w") or ((f.get("vc") or 0) >= KNOWN_VOTES and f.get("td") and f.get("sure")))
 
 
 def list_page(spec, films, og):
@@ -388,17 +423,27 @@ def list_page(spec, films, og):
     return page(f"{spec['h']} | Dread List", cut(spec["intro"], 158), path, body, image=og or "/og.png", ld=ld)
 
 
-def hub_page(built):
+def hub_page(built, made):
     def block(name, specs):
         return f'<section><h2>{name}</h2><ul class="hub">' + "".join(
             f'<li><a href="/lists/{s["slug"]}"><span class="hub-p" aria-hidden="true">{"".join(poster(f, "hub-img", 60, 85) for f in fs[:4])}</span>'
             f'<b>{esc(s["h"])}</b><small>{len(fs)} films, starting with {esc(fs[0]["t"])}</small></a></li>' for s, fs in specs) + "</ul></section>"
+    def ranked(name, group):
+        ms = [m for m in made if m[2] == group]
+        return f'<section><h2>{name}</h2><ul class="lp-more">' + "".join(f'<li><a href="{p}">{esc(n)}</a></li>' for p, n, *_ in ms) + "</ul></section>" if ms else ""
+    top = next((m for m in made if m[2] == "Top lists"), None)
+    lead = (f'<p class="btns left"><a class="btn" href="{top[0]}">The 100 best horror films</a><a class="btn ghost" href="/streaming">Best on every streaming service</a>'
+            '<a class="btn ghost" href="/directors">Directors</a></p>') if top else ""
     themes = [(s, fs) for s, fs in built if not s.get("like")]
     likes = [(s, fs) for s, fs in built if s.get("like")]
     body = f"""<h1 class="lp-h">Horror film lists</h1>
-<p class="lede">Hand-picked horror by mood, monster and film you already love. Each one is written up properly, with how gory it gets and what to watch out for.</p>
+<p class="lede">Hand-picked horror by mood, monster and film you already love, and a century of it ranked by year, decade and country.</p>
+{lead}
 {block("By kind", themes)}
-{block("If you liked…", likes)}"""
+{block("If you liked…", likes)}
+{ranked("By decade", "By decade")}
+{ranked("By country", "By country")}
+{ranked("By year", "By year")}"""
     return page("Horror film lists: by subgenre, gore level and films you love | Dread List",
                 "Hand-picked horror film lists: folk horror, found footage, liminal, low gore, under 90 minutes, and films like The Thing, Hereditary and [REC].",
                 "/lists", body)
@@ -407,18 +452,19 @@ def hub_page(built):
 # ---------- Share pictures ----------
 
 def cards(films, built):
-    """1200x630 pictures for links to hand-written films and lists, kept between runs (they're named by content)."""
+    """1200x630 pictures for links to hand-written films, lists and guides, kept between runs (they're named by content).
+    Returns the pictures made, a function that draws one more for a heading and some films, and one that clears old ones."""
     try:
         from PIL import Image, ImageDraw, ImageFont
     except ImportError:
         print("  Pillow isn't installed: pages use the general picture", file=sys.stderr)
-        return {}
+        return {}, lambda key, h, fs: None, lambda: None
     fonts = DOCS / "fonts"
     osd, bold = fonts / "vt323-latin-400-normal.woff2", fonts / "ibm-plex-sans-latin-600-normal.woff2"
     reg = fonts / "ibm-plex-sans-latin-400-normal.woff2"
     if not (osd.exists() and bold.exists() and reg.exists()):
         print("  Fonts are missing: pages use the general picture", file=sys.stderr)
-        return {}
+        return {}, lambda key, h, fs: None, lambda: None
     font = {}
 
     def face(path, size):
@@ -457,8 +503,8 @@ def cards(films, built):
         return im, d
 
     def thumb(f, w, h):
-        src = DOCS / "p" / f"{f.get('jid')}.webp"
-        if not f.get("px") or not src.exists():
+        src = DOCS / "p" / (f"t{f.get('tm')}.webp" if f.get("pp") else f"{f.get('jid')}.webp")
+        if not (f.get("px") or f.get("pp")) or not src.exists():
             return None
         try:
             with Image.open(src) as p:
@@ -495,11 +541,11 @@ def cards(films, built):
                 y += 44
             return im
         made[f["id"]] = save(f["id"], json.dumps([f["t"], f.get("y"), f.get("rn"), f.get("g"), f["w"], f.get("jid")]), draw_film)
-    for s, fs in built:
-        def draw_list(s=s, fs=fs):
+    def picture(key, h, fs):
+        def draw_list():
             im, d = base()
             y = 66
-            for line in wrap(d, s["h"], face(bold, 60), 1056, 2):
+            for line in wrap(d, h, face(bold, 60), 1056, 2):
                 d.text((72, y), line, font=face(bold, 60), fill=INK)
                 y += 70
             x, y = 72, max(y + 26, 232)
@@ -507,11 +553,16 @@ def cards(films, built):
                 im.paste(p, (x, y))
                 x += 214
             return im
-        made["list:" + s["slug"]] = save("list-" + s["slug"], json.dumps([s["h"], [f.get("jid") for f in fs[:8]]]), draw_list)
-    for old in out.glob("*.jpg"):
-        if old.name not in keep:
-            old.unlink()
-    return made
+        return save(key, json.dumps([h, [f.get("jid") or f.get("tm") for f in fs[:8]]]), draw_list)
+
+    for s, fs in built:
+        made["list:" + s["slug"]] = picture("list-" + s["slug"], s["h"], fs)
+
+    def tidy():
+        for old in out.glob("*.jpg"):
+            if old.name not in keep:
+                old.unlink()
+    return made, picture, tidy
 
 
 # ---------- Build ----------
@@ -521,6 +572,12 @@ TAG_LIST = {s["tag"]: s["slug"] for s in LISTS if s.get("tag")}
 
 def main():
     data, films, find = load()
+    deep = catalogue.load_tmdb(films)
+    if deep is None:
+        print("  No TMDB files (world.py): hand-written lists only", file=sys.stderr)
+    for f in deep or []:
+        f["feats"] = features(f)
+    everything = films + (deep or [])
     written = [f for f in films if f.get("w")]
     n = len(written)
     df = {}
@@ -548,28 +605,42 @@ def main():
         else:
             print(f"  {s['slug']}: only {len(fs)} films, skipped", file=sys.stderr)
 
-    pics = cards(written, built)
+    pics, picture, tidy = cards(written, built)
     on = {}
     for s, fs in sorted(built, key=lambda x: bool(x[0].get("like"))):
         for f in fs:
             on.setdefault(f["id"], []).append(s)
 
-    for d in ("film", "lists"):
+    for d in ("film", "lists", "director", "streaming", "guides"):
         shutil.rmtree(DOCS / d, ignore_errors=True)
         (DOCS / d).mkdir()
-    for f in films:
+    made, countries, tally = catalogue.build(sys.modules[__name__], films, deep, picture) if deep is not None else ([], [], {})
+    also = {}
+    for path, name, group, _, _ in made:
+        for m in re.findall(r'href="/film/([a-z0-9-]+)" tabindex', (DOCS / (path.strip("/") + ".html")).read_text(encoding="utf-8")):
+            if group in ("Top lists", "By decade", "By country", "Directors", "By year"):
+                also.setdefault(m, []).append((path, "The 100 best" if group == "Top lists" else name if group != "By year" else f"Best of {name}"))
+    names = {(fold(f["t"]), f["y"]): f for f in sorted(everything, key=lambda f: f.get("vc") or 0) if f.get("y")}
+    written_guides = guides.build(sys.modules[__name__], lambda t, y: next((names[k] for k in ((fold(t), y + d) for d in (0, -1, 1)) if k in names), None), tally, picture)
+    tidy()
+    for f in everything:
         # The breadcrumb goes to the list for the film's leading tag, where there is one.
         lead = [s for t in f.get("tg") or [] for s, _ in built if s.get("tag") == t]
-        text = film_page(f, lead or [s for s in on.get(f["id"], []) if not s.get("like")], similar(f, written, idf, 6), pics.get(f["id"]))
+        places = [(f"/lists/{s['slug']}", s["nav"]) for s in on.get(f["id"], [])] + also.get(f["id"], [])
+        text = film_page(f, lead or [s for s in on.get(f["id"], []) if not s.get("like")], similar(f, written, idf, 6), pics.get(f["id"]), places)
         (DOCS / "film" / f"{f['id']}.html").write_text(text, encoding="utf-8")
     for s, fs in built:
         (DOCS / "lists" / f"{s['slug']}.html").write_text(list_page(s, fs, pics.get("list:" + s["slug"])), encoding="utf-8")
-    (DOCS / "lists.html").write_text(hub_page(built), encoding="utf-8")
+    (DOCS / "lists.html").write_text(hub_page(built, made), encoding="utf-8")
 
-    urls = ["/", "/lists", "/about"] + [f"/lists/{s['slug']}" for s, _ in built] + [f"/film/{f['id']}" for f in written]
+    indexed = [f for f in everything if listed(f)]
+    urls = (["/", "/lists", "/about"] + (["/streaming", "/directors"] if made else []) + [f"/lists/{s['slug']}" for s, _ in built] + [c[0] for c in countries] +
+            [m[0] for m in made] + written_guides + [f"/film/{f['id']}" for f in indexed])
     (DOCS / "sitemap.xml").write_text('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
-                                      + "".join(f"<url><loc>{SITE}{u}</loc></url>\n" for u in urls) + "</urlset>\n", encoding="utf-8")
-    print(f"Pages: {len(films)} films ({n} written up and indexed), {len(built)} lists, {len(pics)} share pictures, {len(urls)} addresses in the sitemap")
+                                      + "".join(f"<url><loc>{SITE}{u}</loc>{f'<lastmod>{catalogue.TODAY}</lastmod>' if u.startswith('/streaming') else ''}</url>\n" for u in urls)
+                                      + "</urlset>\n", encoding="utf-8")
+    print(f"Pages: {len(everything)} films ({n} written up, {len(indexed)} offered to search engines), {len(built)} hand-made lists, {len(made)} ranked, "
+          f"{len(countries)} countries, {len(written_guides)} guides, {len(pics)} share pictures, {len(urls)} addresses in the sitemap")
     if "--show" in sys.argv:
         for s, fs in built:
             print(f"\n{s['h']} ({len(fs)}): " + ", ".join(f"{f['t']} {f.get('y')}" for f in fs[:12]))

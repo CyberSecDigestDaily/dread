@@ -33,8 +33,8 @@ const TAGS = {"found-footage": "Found footage", liminal: "Liminal", claustrophob
   slasher: "Slashers", "home-invasion": "Home invasion", psychological: "Psychological", survival: "Survival",
   comedy: "Comedy", action: "Action", anthology: "Anthology", mystery: "Mystery", grief: "Grief", "slow-burn": "Slow burn",
   "practical-fx": "Practical effects", bleak: "Bleak", jumpy: "Jump scares", animated: "Animated"};
-const FLAGS = {spiders: "Spiders", snakes: "Snakes", "animal-harm": "Animal harm", "child-harm": "Harm to children",
-  "sexual-violence": "Sexual violence", "self-injury": "Self-injury"};
+const FLAGS = {spiders: "Spiders", snakes: "Snakes", clowns: "Clowns", "animal-harm": "Harm to animals", "child-harm": "Harm to children",
+  "sexual-violence": "Sexual violence", "self-injury": "Self-harm or suicide", torture: "Torture", cannibalism: "Cannibalism"};
 const GORE = {L: "Low", M: "Medium", H: "High", X: "Extreme", U: "Unrated"};
 const GORE_RANK = {L: 1, M: 2, H: 3, X: 4, U: 2};
 /* Ratings run 1–10, each with a word and a signal for the model. The old four-step ratings map onto it, and every
@@ -146,7 +146,7 @@ let M = {aff: new Map(), cnt: new Map(), signals: 0};
 /* Filters shared by For you and the Watchlist: q search, svc services (any of), dir director, tag feature, gore, len,
    sort. loose shows every search match whatever the filters. rf, rq and rsort belong to Rated. film is the film whose
    details are open; sheet is the open filter sheet. */
-const ui = {view: "for", q: "", svc: new Set(), dir: "", gore: "any", len: "any", sort: "match", tag: null, shown: PAGE, loose: false,
+const ui = {view: "for", mood: "", q: "", svc: new Set(), dir: "", gore: "any", len: "any", sort: "match", tag: null, shown: PAGE, loose: false,
   rating: new Set(), focus: null, rf: "all", rq: "", rsort: "recent", roll: 0, wild: new Set(), film: null, sheet: null, base: []};
 const undo = [];
 let cfg = state.cfg;
@@ -191,7 +191,7 @@ const isDone = e => !!(e.s || e.seen);
 /* A compact copy of a film travels with your rating, so it keeps teaching the model (and stays in Rated, synopsis
    and all) even after the film drops out of the daily pool. Films added from TMDB also carry their TMDB id, poster
    and the services TMDB lists, so they work before the nightly rebuild takes them in. */
-const SNAP_KEYS = ["t", "y", "jid", "px", "tg", "ta", "dir", "co", "g", "ge", "fl", "rn", "im", "rt", "imdb", "jw", "d", "lg", "ot", "tm", "tp", "nh"];
+const SNAP_KEYS = ["t", "y", "jid", "px", "tg", "ta", "dir", "co", "g", "ge", "fl", "rn", "im", "rt", "imdb", "jw", "d", "lg", "ot", "tm", "tp", "nh", "pr"];
 const snapVal = v => v !== undefined && v !== null && !(Array.isArray(v) && !v.length);
 function snap(f) {
   const s = {};
@@ -515,6 +515,7 @@ function passes(f, opts) {
   if (o.loose) return true;
   if (ui.len === "100" && f.rn && f.rn > 100) return false;
   if (ui.tag && !hasFeature(f, ui.tag)) return false;
+  if (ui.mood && !lookup() && !inMood(f)) return false;
   if (!o.skipSvc && !onAnySvc(f)) return false;
   return true;
 }
@@ -543,7 +544,7 @@ function forYouList() {
   const look = lookup(), loose = look && ui.loose;
   const base = FILMS.filter(f => (look ? !f.nh || eff(f.id) !== EMPTY : isCandidate(f)) && passes(f, loose ? {loose: true} : {skipSvc: true}));
   const pool = loose ? base : base.filter(onAnySvc);
-  const cmp = SORTS[ui.sort] || SORTS.match;
+  const cmp = ui.mood && ui.sort === "match" ? byMood : SORTS[ui.sort] || SORTS.match;
   let list = pool.slice();
   ui.wild = new Set();
   if (look) {
@@ -552,7 +553,7 @@ function forYouList() {
     list.sort((a, b) => (rel ? rel.get(b.id) - rel.get(a.id) : 0) || (!ui.q ? done(a) - done(b) || (eff(b.id).s || 0) - (eff(a.id).s || 0) : 0) || cmp(a, b));
   } else {
     list.sort(cmp);
-    if (ui.sort === "match" && !ui.tag && cold()) list = diversify(list);
+    if (ui.sort === "match" && !ui.tag && (cold() || ui.mood)) list = diversify(list);
     else if (ui.sort === "match" && !ui.tag) {
       list = diversify(list);
       const head = new Set(list.slice(0, 120).map(f => f.id));
@@ -766,6 +767,7 @@ function filmSheetHTML(f) {
     ${noInfo() ? "" : `<h4>Where to watch ${esc(inPlace())}</h4><ul class="offers">${offers.join("")}</ul>${newestNoteHTML(f, a)}`}
     ${done || f.nh || cold() ? "" : `<h4>Why ${f._m}%</h4>${why ? `<p class="why">${why}</p>` : ""}
       <div class="calc"><span>Taste fit</span><b>${pct(f._fit)}</b><span>Similar films you rated</span><b>${pct(f._nb)}</b><span>Critics</span><b>${pct(f._q)}</b><span>Score</span><b>${pct(f._T)}</b></div>`}
+    ${fearHTML(f)}${notesHTML(f)}
     <h4>Tags</h4><div class="tagrow">${tags || '<span class="hint">None yet</span>'}</div>
     ${sims ? `<h4>Similar films</h4><div class="simrow">${sims}</div>` : ""}
     ${meta.length ? `<h4>Details</h4><dl>${meta.join("")}</dl>` : ""}
@@ -817,13 +819,13 @@ function renderTonight() {
     return;
   }
   const change = `<button type="button" class="linkish" data-set-open="services">Change</button>`;
-  const pool = FILMS.filter(f => isCandidate(f) && passes(f, {basic: true}) && (noInfo() || avail(f).tonight)).sort(SORTS.match);
-  const what = cold() ? "A good place to start" : "Your best unseen match";
-  if (noInfo()) { if (!pool.length) { box.innerHTML = lab("Your best unseen match.") + `<p class="none">Nothing unseen fits your filters.</p>`; return; } }
-  else if (!pool.length) { box.innerHTML = lab(`Your best unseen match on ${esc(phrase)}. ${change}`) + `<p class="none">Nothing unseen is on your services right now.</p>`; return; }
+  const pool = FILMS.filter(f => isCandidate(f) && passes(f, {basic: true}) && inMood(f) && (noInfo() || avail(f).tonight)).sort(ui.mood ? byMood : SORTS.match);
+  const mood = moodOf(ui.mood), what = mood ? `${mood[1]}: ${mood[2]}` : cold() ? "A good place to start" : "Your best unseen match";
+  if (noInfo()) { if (!pool.length) { box.innerHTML = lab(esc(what) + ".") + `<p class="none">Nothing unseen fits your filters.</p>`; return; } }
+  else if (!pool.length) { box.innerHTML = lab(`${mood ? esc(what) + ", on" : "Your best unseen match on"} ${esc(phrase)}. ${change}`) + `<p class="none">Nothing unseen ${mood ? "in that mood " : ""}is on your services right now.</p>`; return; }
   const top = pool.slice(0, 6), f = top[ui.roll % top.length], a = avail(f);
-  if (inApp()) tellTonight(pool);
-  box.innerHTML = lab(noInfo() ? what + "." : `${what} on ${esc(phrase)}. ${change}`, top.length > 1) +
+  if (inApp() && !mood) tellTonight(pool);
+  box.innerHTML = lab(noInfo() ? esc(what) + "." : `${esc(what)}${mood ? "," : ""} on ${esc(phrase)}. ${change}`, top.length > 1) +
     `<div class="film-lite" data-id="${esc(f.id)}">
       <button type="button" class="tpst" data-act="open" tabindex="-1" aria-hidden="true">${posterHTML(f, "", 92, 138)}</button>
       <div class="tbody">
@@ -863,7 +865,7 @@ function renderWarm() {
 }
 function renderStrips() {
   if (noInfo()) { $("strips").innerHTML = ""; return; }
-  const c = FILMS.filter(f => isCandidate(f) && passes(f, {basic: true}));
+  const c = FILMS.filter(f => isCandidate(f) && passes(f, {basic: true}) && inMood(f));
   const best = (test, n = 8) => c.filter(test).sort(SORTS.match).slice(0, n);
   const li = (f, when, soon) => `<li><button type="button" data-act="openid" data-id2="${esc(f.id)}" aria-haspopup="dialog">${posterHTML(f, "", 56, 84)}${cold() ? "" : `<span class="mm ${matchClass(f._m)}">${f._m}%</span>`}<span class="st">${esc(f.t)}<small>${esc(f.y || "")}</small></span><span class="when${soon ? " soon" : ""}">${esc(when)}</span></button></li>`;
   const strip = (h, sub, items, none) => `<section class="strip"><h2>${h}</h2><p class="sub">${sub}</p>${items.length ? `<ol>${items.join("")}</ol>` : `<p class="empty">${none}</p>`}</section>`;
@@ -1009,13 +1011,17 @@ function renderFor(keepBar) {
   $("tonight").hidden = !browsing;
   $("strips").hidden = !browsing;
   $("warm").hidden = !browsing || !cold();
+  $("moods").hidden = lookup();
+  if (!lookup()) renderMoods();
   if (browsing) { renderTonight(); renderWarm(); renderStrips(); }
   const {list, base, hidden} = forYouList(), shown = list.slice(0, ui.shown), look = lookup();
   ui.base = base;
   const seen = look ? list.filter(f => isDone(eff(f.id))).length : 0;
   const n = list.length.toLocaleString("en-GB");
   const chart = browsing && cold() && ui.sort === "match";
-  $("forHead").innerHTML = !browsing ? "" : chart ? `<div class="sect"><h2>Where to start</h2><span>Our order for now, out of ${n} films</span></div>`
+  const mood = moodOf(ui.mood);
+  $("forHead").innerHTML = !browsing ? "" : mood ? `<div class="sect"><h2>${esc(mood[1])}</h2><span>${n} unseen films, ${cold() ? "our order for now" : "best match first"}</span></div>`
+    : chart ? `<div class="sect"><h2>Where to start</h2><span>Our order for now, out of ${n} films</span></div>`
     : `<div class="sect"><h2>Ranked for you</h2><span>${n} unseen films, best match first</span></div>`;
   $("listFor").innerHTML = shown.length ? shown.map((f, i) => rowHTML(f, chart ? {left: rankHTML(i + 1)} : null)).join("") :
     `<p class="empty">${look ? (hidden ? "No matches with these filters." : `Nothing in the Dread List matches${ui.q ? ` “${esc(ui.q)}”` : ""}.`) : `Nothing matches. ${ui.tag ? "Clear the tag filter" : "Loosen a filter"} to see more.`}</p>` +
@@ -1128,6 +1134,7 @@ function renderTaste() {
       <section><h2>What pushes you away</h2><p>Negative affinity. These sink films down the list rather than hiding them.</p>${neg.length ? barsHTML(neg, 2) : `<p class="hint">Nothing yet. Pass on or score a few films low.</p>`}
         <h2 class="gap">Gore tolerance</h2><p>Your affinity for each gore level. Extreme starts slightly negative until your own ratings say otherwise.</p>${barsHTML(gore, 2)}</section>
     </div>
+    ${tasteDialsHTML()}
     <section class="taste-plan"${noInfo() ? " hidden" : ""}><h2>Rotate in this month</h2><p class="sub">Your best unseen matches that aren’t on your services, and the ${isHome() ? "cheapest single" : "one"} subscription that unlocks most of them. Cancel after a month, then rotate.</p>
       ${plan.length ? `<ol class="plan">${plan.map(p => {
         const s = svcCost(p.k);
@@ -1332,6 +1339,7 @@ function wire() {
       filterTo({tag: key, q: ""});
       return;
     }
+    if (a === "mood") { setMood(b.dataset.key); return; }
     if (a === "untag") { ui.tag = null; refresh(); return; }
     if (a === "dir") { const k = b.dataset.key; filterTo({dir: ui.dir === k && !b.closest("#suggest") ? "" : k, q: b.closest("#suggest") ? "" : ui.q}); return; }
     if (a === "anywhere") { setCfg({any: 1}, true); return; }

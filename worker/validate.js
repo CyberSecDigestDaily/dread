@@ -48,7 +48,7 @@ export function cleanSnap(f) {
     px: flag(f.px), tg: list(f.tg, 20, TAG), ta: list(f.ta, 20, TAG),
     dir: list(f.dir, 6, s => s.length <= 100), co: list(f.co, 12, s => /^[A-Z]{2}$/.test(s)),
     g: typeof f.g === "string" && /^[LMHXU]$/.test(f.g) ? f.g : undefined, ge: flag(f.ge), fl: list(f.fl, 10, TAG),
-    rn: int(f.rn, 1, 1000), im: num(f.im, 0, 10), rt: int(f.rt, 0, 100),
+    rn: int(f.rn, 1, 1000), pr: typeof f.pr === "string" && /^\d{7}$/.test(f.pr) ? f.pr : undefined, im: num(f.im, 0, 10), rt: int(f.rt, 0, 100),
     nh: flag(f.nh),
     imdb: typeof f.imdb === "string" && /^tt\d{5,10}$/.test(f.imdb) ? f.imdb : undefined,
     jw: typeof f.jw === "string" && f.jw.length <= 200 && /^\/[a-z]{2}\/[a-z0-9-]+(\/[a-z0-9-]+)*$/.test(f.jw) ? f.jw : undefined,
@@ -84,7 +84,7 @@ export function cleanEntry(e, serverNowMs) {
 /* The services someone pays for, in any country, by key. In the UK, hbo is HBO Max's Basic with Ads plan (what NOW
    Entertainment & HBO Max and Sky include) and hbos is Standard with Ads or above, which adds the newest films. */
 const MAX_SVC = 80;
-const FLAG_KEYS = ["spiders", "snakes", "animal-harm", "child-harm", "sexual-violence", "self-injury"];
+const FLAG_KEYS = ["spiders", "snakes", "clowns", "animal-harm", "child-harm", "sexual-violence", "self-injury", "torture", "cannibalism"];
 /* Planned nights: up to 100 of [date, film id]. */
 const cleanPlan = p => Array.isArray(p) ? p.filter(n => Array.isArray(n) && typeof n[0] === "string" && /^\d{4}-\d{2}-\d{2}$/.test(n[0]) &&
   typeof n[1] === "string" && FILM_ID.test(n[1])).slice(0, 100).map(n => [n[0], n[1]]) : [];

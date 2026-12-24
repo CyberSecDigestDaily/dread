@@ -231,6 +231,34 @@ async def main():
         await ip.wait_for_function("() => typeof ui !== 'undefined' && ui.view === 'plan'")
         await ip.evaluate("savePlan([])")
 
+        print("\nMoods and the fear profile")
+        mo = await person(browser, "moody", mobile=True)
+        mp = mo["page"]
+        await mp.goto(BASE + "/about")
+        await mp.evaluate("localStorage.setItem('dread.welcomed.v1', '1'); localStorage.setItem('dread.onboarded.v1', '1')")
+        await mp.goto(BASE + "/#for")
+        await mp.wait_for_selector("#listFor .film")
+        await mp.wait_for_function("() => where.lines")
+        sizes = await mp.evaluate("MOODS.map(m => { ui.mood = m[0]; const n = forYouList().list.length; ui.mood = ''; return [m[0], n]; })")
+        check(len(sizes) == 9 and all(40 < n < 2500 for _, n in sizes), "every mood has plenty in it, and narrows things down", sizes)
+        await mp.click('.mood[data-key="fun"]')
+        await mp.wait_for_function("() => ui.mood === 'fun'")
+        shown = await mp.evaluate("[...document.querySelectorAll('#listFor .film')].map(e => dial(BY.get(e.dataset.id), 'fun'))")
+        check(len(shown) == 40 and min(shown) >= 7, "fun with friends means fun", shown)
+        check("Fun with friends" in await mp.locator("#tonight .sub").first.inner_text() and await mp.evaluate("dial(BY.get(document.querySelector('#tonight .film-lite').dataset.id), 'fun')") >= 7, "and Watch tonight follows the mood")
+        await mp.click('.mood[data-key="fun"]')
+        check(await mp.evaluate("ui.mood") == "" and await mp.locator('.mood[aria-pressed="true"]').inner_text() == "Anything", "tapping it again goes back to anything")
+        await mp.evaluate("openFilm(FILMS.find(f => f.t === 'Hereditary').id)")
+        await mp.wait_for_selector("#fdBody .dials li")
+        body = await mp.locator("#fdBody").inner_text()
+        check(await mp.locator("#fdBody .dials li").count() == 7 and "harm to animals" in body and "Does the Dog Die" in body, "a film's details have its fear profile and content notes")
+        await mp.click("#closeFilm")
+        await mp.evaluate("FILMS.filter(f => ['Hereditary', 'The Witch', 'Midsommar', 'Lake Mungo', 'The Wailing', 'The Babadook'].includes(f.t)).forEach(f => act(f.id, 'rate', 9))")
+        await mp.goto(BASE + "/#taste")
+        await mp.wait_for_selector("#taste .fear .dials li")
+        check("more" in (await mp.locator("#taste .fear p").first.inner_text()).lower() and "dread" in (await mp.locator("#taste .fear p").first.inner_text()).lower(), "Taste says what kind of scared you like", await mp.locator("#taste .fear p").first.inner_text())
+        await shot(mo, "00i-taste-fear", full=True)
+
         print("\nIn another country")
         am = await person(browser, "american", mobile=True, country="US")
         ap_ = am["page"]
@@ -731,7 +759,7 @@ async def main():
         check(lead, "tonight's planned film leads when there is one")
 
         print("\nConsole")
-        for p in (new, cl, im, pub, don, tv, pho, app, m, hb, ph, am):
+        for p in (new, cl, im, pub, don, tv, pho, app, m, hb, ph, am, mo):
             errs = [e for e in p["errors"] if "favicon" not in e and "Failed to load resource" not in e]
             check(not errs, f"no console errors for {p['name']}", errs)
         await browser.close()

@@ -370,6 +370,24 @@ const uniq = Math.random().toString(36).slice(2, 7);
   const page = await fetch(BASE + "/u/" + H.pho);
   ok(page.status === 200 && /Content-Security-Policy/i.test([...page.headers.keys()].join(" ")) && (await page.text()).includes("<title>"), "profile URLs serve the app with a CSP");
 
+  section("Pages search engines can find");
+  {
+    const map = await (await fetch(BASE + "/sitemap.xml")).text(), urls = [...map.matchAll(/<loc>https:\/\/dreadlist\.co\.uk([^<]*)<\/loc>/g)].map(m => m[1]);
+    ok(urls.length > 600 && new Set(urls).size === urls.length, "hundreds of addresses in the sitemap, none twice", urls.length);
+    for (const start of ["/lists/top-100", "/lists/best-horror-films-197", "/lists/korean", "/director/", "/streaming/uk/netflix", "/streaming/us/", "/streaming/uk", "/guides/", "/film/"]) {
+      const at = urls.find(u => u.startsWith(start)), res = at && await fetch(BASE + at), t = res ? await res.text() : "";
+      const desc = (/<meta name="description" content="([^"]*)"/.exec(t) || [])[1] || "";
+      ok(res && res.status === 200 && (t.match(/<h1[ >]/g) || []).length === 1 && t.includes(`<link rel="canonical" href="https://dreadlist.co.uk${at}">`) && !/noindex/.test(t) && desc.length > 40 && desc.length <= 162,
+        "one heading, its own address and a description: " + (at || start), [res && res.status, desc]);
+      const data = [...t.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map(m => { try { return JSON.parse(m[1]); } catch (e) { return null; } });
+      ok(at === "/streaming/uk" || (data.length === 1 && data[0]), "and structured data that parses", data.length);
+      const links = [...new Set([...t.matchAll(/href="(\/[a-z][^"#?]*)"/g)].map(m => m[1]).filter(u => !/\.(css|svg|png|webmanifest)$/.test(u)))].slice(0, 25);
+      const bad = [];
+      for (const l of links) { const r = await fetch(BASE + l, {method: "HEAD"}); if (r.status !== 200) bad.push(l); }
+      ok(!bad.length, `its first ${links.length} links work`, bad);
+    }
+  }
+
   section("Every country");
   {
     const from = (path, cc) => fetch(BASE + path, {headers: {"X-Test-Country": cc, Accept: "text/html"}});

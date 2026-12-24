@@ -111,7 +111,7 @@ TXT_RULES = [
     (r"\bvillage|pagan|\bfolk|commune|harvest festival|midsummer", "folk"),
     (r"\bcult\b|cultists|\bsect\b", "cult"),
     (r"\bpriest|\bnun\b|\bnuns\b|church|vatican|convent|missionar|religious|\bfaith\b", "religious"),
-    (r"\bwitch|coven", "witch"), (r"vampire|dracula|nosferatu", "vampire"),
+    (r"\bwitch|\bcovens?\b", "witch"), (r"vampire|dracula|nosferatu", "vampire"),
     (r"lovecraft|cosmic|eldritch|ancient (evil|entity|being|god)", "cosmic"),
     (r"space station|spaceship|spacecraft|astronaut|cosmonaut|starship|in orbit|\bplanet\b|\bmars\b|outer space", "space"),
     (r"\bocean|at sea\b|\bship\b|\bboat|underwater|deep[- ]sea|trawler|\bsailors?\b|seabed|\bsubmarine", "sea"),

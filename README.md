@@ -10,7 +10,9 @@ A horror recommender for more than 130 countries. More than 5,000 horror films, 
 
 **Plan** (`docs/plan.js`, `/#plan`) fills 3 to 100 nights, or a named season (12 nights of Christmas, 31 nights of October, 100 nights to Halloween), from your best unseen matches, your watchlist or a shared list: films leaving your services come before they go, neighbouring nights differ, long films avoid school nights, the best is kept for last. It exports to a calendar file. The plan is `[date, film id]` pairs in the settings, so it syncs.
 
-**Public pages** (`pages.py`): a page per film, about 30 themed lists at `/lists`, a sitemap and a share picture for each. Films with a hand-written line (`films.json`, or `classics.json` for well-known films) can be found in search; the rest are `noindex` and exist so shared links have a title and picture. These pages carry no JustWatch data: the Worker (`worker/pages.js`) adds the synopsis from TMDB as each is served, and where it streams in the visitor's country and the main English-speaking ones, with credit.
+**Fear profile and moods** (`dials.py`, `docs/fear.js`): every film gets seven dials from 0 to 9 (dread, jump scares, gore, weird, bleak, fun, pace), estimated each night from its tags, TMDB's keywords, certificate, year and length. The mood buttons on For you pick by them. They don't feed the taste model: tested against real ratings, they didn't improve it. Content notes come from the same keywords, plus `notes.json` for well-known films.
+
+**Public pages** (`pages.py`): a page per film, about 30 hand-written lists at `/lists`, and (`catalogue.py`) the Top 100, the best of every year, decade and country, about 100 directors, and the best horror on every streaming service in eight countries, recounted nightly. `guides.py` turns `guides/*.md` into articles at `/guides`. There's a sitemap, and a share picture for films, lists and guides. Films with a hand-written line (`films.json`, or `classics.json` for well-known films) and widely seen ones can be found in search; the rest are `noindex` and exist so shared links have a title and picture. These pages carry no JustWatch data: the Worker (`worker/pages.js`) adds the synopsis from TMDB as each is served, and where it streams in the visitor's country and the main English-speaking ones, with credit.
 
 **Browse** (`docs/browse.js`, `/api/browse`) pages through every horror film, or every film, that TMDB knows, with year, genre, language and sort filters and an optional "On my services" filter; a film joins your list only once you want, pass or rate it, and non-horror films never enter For you or the taste model. Settings → Streaming services → "I don't need streaming info" hides availability and prices everywhere.
 
@@ -35,6 +37,8 @@ Anyone can use it straight away: their list is kept in their browser. With an ac
 
 ## Common edits
 
+- **Add or change a guide:** edit or add a file in `guides/` (the format is described at the top of `guides.py`). It gets a page, a share picture and a line in the sitemap.
+- **Add a content note to a film:** a line in `notes.json`: `"Title|year": ["animal-harm"]`.
 - **Write up a well-known film:** add it to `classics.json` (title, year, one line, gore, tags, flags). It gets a page search engines can find and joins the lists its tags fit. **Add or change a list:** `LISTS` in `pages.py`.
 
 - **Add a film:** append to `films` in `films.json` with `id`, `t`, `y`, `g` (`L`, `M`, `H`, `X`, or `U`), `tg` (tags), optional `fl` (flags), `w` (pitch), `p: true` for a start-here pick, `aka`, `q` (a different JustWatch search term), or `lg` to override the detected language (`en`, or an ISO code such as `ko`).
