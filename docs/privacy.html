@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="dark light">
+<title>Privacy · Dread List</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body class="page">
+<header class="top"><div class="top-in"><a class="brand" href="/#for"><i class="rec" aria-hidden="true"></i><span>Dread List</span></a></div></header>
+<main class="prose">
+  <h1>Privacy</h1>
+  <p class="sub">Last updated 24 December 2026. The Dread List is a personal, non-commercial project.</p>
+
+  <h2>Without an account</h2>
+  <p>Your ratings, watchlist, passes and settings stay in your browser’s storage. Nothing about you is sent to the server.</p>
+  <p><b>Your country.</b> To show the right streaming services, the page is sent with the country your connection comes from, which our host Cloudflare works out from your IP address. It isn’t stored or logged by us, and it’s never more precise than a country. You can pick a different one in Settings; that choice is kept with your other settings.</p>
+  <p>A Home Screen app keeps its own storage, separate from the browser’s.</p>
+
+  <h2>With an account</h2>
+  <p>The server keeps only what it needs:</p>
+  <ul>
+    <li><b>The name you pick.</b> No email, no real name, no phone number, no password.</li>
+    <li><b>Your passkeys’ public keys</b>, with the name you give each, when it was added and last used, and whether it syncs. The private half never leaves your device.</li>
+    <li><b>Your list:</b> ratings, watchlist, passes, diary dates, private notes, planned nights and settings, with a compact copy of each film’s details so your list still makes sense after a film leaves the daily pool.</li>
+    <li><b>Lists you make</b>, your votes on shared lists, and anyone you’ve blocked.</li>
+    <li><b>Sessions:</b> one per signed-in browser, with a coarse label such as “Firefox on Windows” and when it was last used. The cookie holds a random token; the server stores only a hash of it. Sessions end after 30 days without use, and after 180 days at most.</li>
+    <li><b>Recovery codes</b>, as hashes only.</li>
+    <li><b>Abuse protection:</b> sign-in attempts are counted against a keyed hash of your IP address, which is never stored in the clear and is discarded after at most a day.</li>
+  </ul>
+  <p>It’s all held in a Cloudflare D1 database restricted to the EU. Cloudflare also runs the site and processes requests on our behalf.</p>
+
+  <h2>What other people can see</h2>
+  <ul>
+    <li><b>Nothing</b>, unless you choose to share.</li>
+    <li><b>Public page</b> (off by default): your name, ratings, watchlist and any lists you’ve made public, at dreadlist.co.uk/u/your-name. It also puts you in the yearly standings, which show your name and how many films you’ve logged this year. Never your passes, notes or any dates.</li>
+    <li><b>Your own lists</b> are private until you make a link. A public one shows its films, description and your name to anyone with the link. Make it private again and the page goes.</li>
+    <li><b>Shared lists:</b> when you join one, its other members can see your ratings, watchlist, passes, votes, the content flags you hide, and how many films you’ve logged this year, so the list can rank films for everyone. Never your notes or dates. Leave and that stops.</li>
+    <li><b>Help grow the pool</b> (off by default): the nightly rebuild receives the ids of films you loved, liked, wanted or passed, pooled with everyone else who opted in, with no names, scores or dates.</li>
+    <li><b>Films you add</b> from search join the pool for everyone. The server counts how many times each film was added, never who added it.</li>
+  </ul>
+
+  <h2>Alerts</h2>
+  <p>Off until you switch them on for a device, in Settings. Then the server keeps that browser’s push address and keys, your time zone and country, which alerts you want, and what you’ve been told in the past month, so you aren’t told twice. Messages travel through your browser maker’s push service (Apple, Google, Mozilla or Microsoft), encrypted so that only your browser can read them. Switch alerts off or sign out on that device, and its address is deleted.</p>
+
+  <h2>Reporting and blocking</h2>
+  <p>Anyone can report a public page or list. We keep what was reported, the reason, and who sent it (your account, or a keyed hash of your IP address if you’re not signed in) until 90 days after it’s dealt with, and never tell the person who sent it. When you block someone, you stop seeing each other’s public pages, and they come off shared lists you own. They aren’t told.</p>
+
+  <h2>Importing from Letterboxd or IMDb</h2>
+  <p>Your export file is read on your device and never uploaded. Only the films you choose to import join your list, which then works like the rest of it: in your browser, or in your account if you have one.</p>
+
+  <h2>Film search</h2>
+  <p>When you search every film, your search goes from your browser to this site, which asks TMDB and passes the answer back. TMDB sees the words you searched for, but not your IP address, browser or account. Posters for added films come through this site in the same way. Searches aren’t stored. A film’s public page works the same way: this site asks TMDB about the film, and TMDB never sees who’s reading.</p>
+
+  <h2>Cookies and tracking</h2>
+  <p>One cookie, set only when you sign in, to keep you signed in. It’s strictly necessary, so there’s no banner. No analytics, ads, trackers, third-party scripts or fonts. Posters and fonts are served from this site.</p>
+
+  <h2>Your control</h2>
+  <ul>
+    <li>Download everything in your account, or delete it all for good, from Settings.</li>
+    <li>Sign out any device, rename or remove passkeys, and make new recovery codes from Settings.</li>
+  </ul>
+
+  <h2>Film data</h2>
+  <p>Availability, prices and scores come from JustWatch, in most countries by way of TMDB; subgenres, languages and some links from Wikidata; search and the lesser-known films from TMDB (this product uses the TMDB API but is not endorsed or certified by TMDB). Links to streaming services, IMDb, Letterboxd, TMDB and YouTube take you to those sites, which have their own privacy policies.</p>
+
+  <p><a href="/#for">Back to the Dread List</a></p>
+</main>
+</body>
+</html>
