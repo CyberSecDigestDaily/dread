@@ -1,0 +1,56 @@
+# Security headers for every static file (Cloudflare Workers static assets). The Worker sets the same on /api and /u.
+/*
+  Content-Security-Policy: default-src 'none'; script-src 'self' 'sha256-em63YI2p85qubdDVwF41OeaNk+ypLxPS6x3r7MP9R+o='; style-src 'self'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://api.github.com; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests
+  Strict-Transport-Security: max-age=63072000; includeSubDomains
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Resource-Policy: same-origin
+  X-Frame-Options: DENY
+  Cross-Origin-Embedder-Policy: require-corp
+  Origin-Agent-Cluster: ?1
+  X-Permitted-Cross-Domain-Policies: none
+  Permissions-Policy: accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=(), browsing-topics=()
+
+# The service worker: always checked for a newer one.
+/sw.js
+  Cache-Control: no-cache
+
+# Film data is for the app, not search results.
+/data.json
+  X-Robots-Tag: noindex
+/pool.json
+  X-Robots-Tag: noindex
+/more.json
+  X-Robots-Tag: noindex
+/lines.json
+  X-Robots-Tag: noindex
+/links.json
+  X-Robots-Tag: noindex
+/vault.json
+  X-Robots-Tag: noindex
+/people.json
+  X-Robots-Tag: noindex
+/start.json
+  X-Robots-Tag: noindex
+/start-pool.json
+  X-Robots-Tag: noindex
+/where/*
+  X-Robots-Tag: noindex
+/alerts/*
+  X-Robots-Tag: noindex
+
+# Pictures shown when a link is shared: other sites and apps have to be able to load them.
+/og.png
+  ! Cross-Origin-Resource-Policy
+  Cross-Origin-Resource-Policy: cross-origin
+/og/*
+  ! Cross-Origin-Resource-Policy
+  Cross-Origin-Resource-Policy: cross-origin
+  Cache-Control: public, max-age=604800
+
+# Posters keep their file name for the life of a film; fonts never change.
+/p/*
+  Cache-Control: public, max-age=604800
+/fonts/*
+  Cache-Control: public, max-age=31536000, immutable
